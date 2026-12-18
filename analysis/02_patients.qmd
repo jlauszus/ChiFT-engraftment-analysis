@@ -115,6 +115,8 @@ clinical_baseline <- baseline_rows |>
     ppi = yes_no(ppi_pv, 1, 2),
     lactulose, rifaximin, quinolone, antibiotics, beta_blocker,
     meld3 = `meld3.0`,
+    # Collection date of the baseline faecal sample (REDCap field faec_date_b)
+    faecal_date = as.Date(as.character(if ("faec_date_b" %in% names(baseline_rows)) faec_date_b else NA)),
     cp_class,
     albumin = albu,
     bilirubin = bili,
@@ -251,7 +253,7 @@ treatment_summary |>
 `r sum(treatment_summary$three)` of the `r nrow(patients)` patients received three treatments, `r sum(treatment_summary$two)` received two and `r sum(treatment_summary$one)` received one. Patients with one treatment are followed only for the primary endpoints, and not with the follow-up visits. The third treatment was given a median of up to `r max(treatment_summary$median_days_first_to_third)` days after the first.
 
 ## MELD 3.0
-MELD 3.0 is calculated here from the components at each visit, and not taken from the data cleaner (se open-issues). At baseline the calculation is compared with the value from the data cleaner.
+MELD 3.0 is calculated here from the components at each visit, and not taken from the data cleaner. At baseline the calculation is compared with the value from the data cleaner.
 
 
 ```{r}

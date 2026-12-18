@@ -1,0 +1,2522 @@
+---
+title: "ChiFT engraftment strain tracking"
+author: Johanne Sloth Lauszus
+---
+```{r setup}
+library(tidyverse)
+source(here::here("R/setup.R"))
+
+final_comparison_strain_clusters <- read_tsv(file.path(data_dir, "InStrain", "Outdated_results/final_comparison_strain_clusters.tsv"))
+final_comparison_genomeWide_compare <- read_tsv(file.path(data_dir, "InStrain", "Outdated_results/final_comparison_genomeWide_compare.tsv"))
+chift_metadata <- read_csv2(file.path(data_dir, "metadata", "chift_metadata.csv"))
+genome_to_tax <- read_tsv(file.path(data_dir, "InStrain", "Outdated_results/N538_genome_to_tax_map.tsv"))
+```
+
+# Introduction
+This report follows the process of assessing donor-derived strain engraftment after faecal microbiota transplantation (FMT) in the ChiFT cohort (n = 40: 20 FMT recipients and 20 placebo patients, nine donors). Strain-level data from InStrain are used to ask: (1) which donor strains are found in the recipients after FMT, (2) what happens to the recipients' own strains, (3) whether the donor-derived signal is specific to the donor or could be explained by background strains or chance, (4) how similar the donor and recipient strains are, and (5) which bacterial groups the transferred strains belong to. Each main analysis starts with the reason for the analysis and ends with a sub-conclusion. All analyses are descriptive: the groups are small and no statistical tests have been performed.
+
+A strain is defined as a genome-cluster combination from the InStrain strain clustering: the genome is a representative genome from the reference collection, and the cluster groups the samples in which that genome is represented by the same strain. A candidate is a strain that is detected in a recipient after FMT, was not detected in the recipient's own baseline sample, and is present in the sample from the recipient's donor. Candidates are potential engraftment and not confirmed donor-derived strains. Strain-level similarity of the candidates (popANI/conANI) is described in a separate section.
+
+InStrain parameters: Reads were mapped to the reference genomes and filtered at a minimum read identity of 95%, and a genome was profiled when its estimated coverage was at least 1x. Variants were called at a minimum coverage of 5x. In the pairwise comparison (inStrain compare), a genome had to have a breadth of at least 40% to be compared, and at least 10% of the genome had to be compared in both samples. Samples were clustered by popANI at 99.999% (-ani 0.99999, average linkage). 
+
+::: {.callout-tip collapse="true"}
+## Automated integrity checks
+The analyses were checked by automated tests that run every time the report is rendered and stop the rendering if a test fails. The tests confirm that treatment arms and donor assignments are complete and that placebo patients have no donor; that every strain detected after baseline is classified exactly once; that every candidate is present in the donor sample, absent from the recipient's own baseline sample and detected in a post-baseline sample of the recipient; that the step-by-step analysis and the donor-recipient function give identical candidate counts; that the retention and origin tables are based on the same samples; and that the overlaps with the placebo group and with other patients' baseline samples are the same when calculated by an independent method. Further checks confirm that the engraftment rates by visit agree with the candidates and the negative controls, that every donor-recipient pair has a comparison in the genome-wide comparison file, that the numbers in the analysis of requirements agree with the main analysis, and that every genome in the strain data has a taxonomy.
+:::
+
+# Data and sample overview
+Before the strain analyses, the available samples are described for each patient and donor, and the data files are checked for consistency. Missing samples limit what can be concluded, in particular about persistence over time.
+
+## Saliva samples
+```{r}
+# Removing saliva samples
+final_comparison_strain_clusters_faeces <- final_comparison_strain_clusters |>
+  filter(!str_detect(sample, regex("spyt", ignore_case = TRUE)))
+invisible(unique(final_comparison_strain_clusters_faeces$sample))
+final_comparison_genomeWide_compare_faeces <- final_comparison_genomeWide_compare |>
+  filter(
+    !str_detect(name1, regex("spyt", ignore_case = TRUE)),
+    !str_detect(name2, regex("spyt", ignore_case = TRUE))
+  )
+
+# Check that no saliva samples remain
+stopifnot(
+  "Saliva samples remain in the strain-cluster data" =
+    !any(str_detect(
+      final_comparison_strain_clusters_faeces$sample,
+      regex("spyt", ignore_case = TRUE)
+    )),
+  "Saliva samples remain in the genome-wide comparison" =
+    !any(str_detect(
+      final_comparison_genomeWide_compare_faeces$name1,
+      regex("spyt", ignore_case = TRUE)
+    )) &&
+      !any(str_detect(
+        final_comparison_genomeWide_compare_faeces$name2,
+        regex("spyt", ignore_case = TRUE)
+      ))
+)
+
+# Removing saliva samples from metadata
+chift_metadata_faeces <- chift_metadata |>
+  filter(str_detect(`Sample name`, regex("faeces", ignore_case = TRUE)))
+```
+Samples with "spyt" (saliva) in the sample name were removed, so all analyses are based on faecal samples. `r n_distinct(final_comparison_strain_clusters$sample) - n_distinct(final_comparison_strain_clusters_faeces$sample)` saliva samples were removed from the InStrain strain-cluster file.
+
+## The strain-cluster dataset
+```{r}
+# How many different genomes and strain clusters are there
+strain_cluster_overview <- final_comparison_strain_clusters_faeces |>
+  summarise(
+    Number_of_samples = n_distinct(sample),
+    Number_of_genomes = n_distinct(genome),
+    Number_of_clusters = n_distinct(cluster),
+    Number_of_genome_cluster_combinations =
+      n_distinct(genome, cluster)
+  )
+
+# Creating table
+knitr::kable(
+  strain_cluster_overview,
+  caption = "Overview of the faecal strain-cluster dataset"
+)
+
+# Check for duplicated genome-cluster-sample combinations
+duplicate_combinations <- final_comparison_strain_clusters_faeces |>
+  count(genome, cluster, sample) |>
+  filter(n > 1)
+
+knitr::kable(
+  tibble(Number_of_duplicated_combinations = nrow(duplicate_combinations)),
+  caption = "Check for duplicated combinations"
+)
+```
+```{r}
+#| label: clusters-per-genome
+
+# Strain clusters per species (genome) in each sample
+clusters_per_sample <- final_comparison_strain_clusters_faeces |>
+  count(sample, genome, name = "n_clusters")
+
+clusters_per_sample |>
+  count(`Clusters per species and sample` = n_clusters, name = "Species-sample combinations") |>
+  knitr::kable(caption = "Strain clusters per species in each sample")
+
+# Strains per species across all samples
+strains_per_species <- final_comparison_strain_clusters_faeces |>
+  distinct(genome, cluster) |>
+  count(genome, name = "n_strains")
+
+tibble(
+  Measure = c(
+    "Species (genomes) with at least one strain",
+    "Strains per species, median (range)",
+    "Species with two or more strains"
+  ),
+  Value = c(
+    nrow(strains_per_species),
+    sprintf("%.0f (%.0f to %.0f)", median(strains_per_species$n_strains),
+            min(strains_per_species$n_strains), max(strains_per_species$n_strains)),
+    sprintf("%d (%.0f%%)", sum(strains_per_species$n_strains >= 2),
+            100 * mean(strains_per_species$n_strains >= 2))
+  )
+) |>
+  knitr::kable(caption = "Strains per species across all faecal samples")
+```
+*Notes*
+
+The strain clustering assigns one strain cluster per species to each sample, so the table has one row. The data therefore cannot show whether a single sample holds more than one strain of a species. Mixed populations within a sample are indicated indirectly by the consensus SNPs in section 6.2 (the most common base differs, but the samples share alleles). The second table counts the strains of each species across all samples, so it describes the variation between individuals and not within one sample.
+
+## Number of strains detected per patient and donor
+```{r}
+# Overview of strains per patient and donor in InStrain
+
+strain_count_per_sample <- final_comparison_strain_clusters_faeces |>
+  mutate(
+    Patient_or_donor = str_extract(
+      sample,
+      "^(ChiFT_donor_\\d+|Pt3100-\\d+)"
+    ),
+    Sort_number = as.numeric(str_extract(Patient_or_donor, "\\d+$"))
+  ) |>
+  filter(!is.na(Patient_or_donor)) |>
+  group_by(Patient_or_donor, Sort_number) |>
+  summarise(
+    Number_of_unique_strains = n_distinct(genome, cluster),
+    Number_of_samples = n_distinct(sample),
+    .groups = "drop"
+  ) |>
+  arrange(
+    if_else(str_detect(Patient_or_donor, "^Pt"), 0, 1),
+    Sort_number
+  ) |>
+  select(-Sort_number)
+
+knitr::kable(
+  strain_count_per_sample,
+  caption = "Number of unique genome-cluster combinations per patient and donor in InStrain"
+)
+```
+
+## Number of unique samples and overview of samples
+```{r}
+invisible(final_comparison_strain_clusters_faeces |>
+  distinct(sample) |>
+  arrange(sample))
+
+# Create overview of unique samples
+sample_overview <- final_comparison_strain_clusters_faeces |>
+  distinct(sample) |>
+  mutate(
+    sample_group = case_when(
+      str_detect(sample, "^ChiFT_donor_") ~ "Donor",
+      str_detect(sample, "^Pt3100-") ~ "Patient",
+      str_detect(sample, "^PosKontrol") ~ "Positive control",
+      TRUE ~ "Other"
+    ),
+    patient_id = str_extract(sample, "(?<=Pt)3100-\\d+"),
+    visit = str_extract(sample, "(?<=_)(b|v[1-5])(?=_)")
+  )
+
+# Count unique samples
+number_of_samples <- sample_overview |>
+  summarise(Number_of_unique_samples = n())
+
+knitr::kable(
+  number_of_samples,
+  caption = "Total number of unique faecal samples in the InStrain dataset"
+)
+
+# Count samples by sample type
+sample_count <- sample_overview |>
+  count(sample_group)
+
+# Creating table
+knitr::kable(
+  sample_count,
+  caption = "Overview of faecal samples by sample type"
+)
+```
+
+## Patient visit represented
+```{r}
+sample_overview_visit <- sample_overview |>
+  filter(sample_group == "Patient") |>
+  count(visit)
+
+# Creating table
+knitr::kable(
+  sample_overview_visit,
+  caption = "Overview of faecal samples per visit"
+)
+
+# Patient overview
+sample_overview |>
+  filter(sample_group == "Patient", !is.na(visit)) |>
+  mutate(patient_nr = as.numeric(str_extract(patient_id, "\\d+$"))) |>
+  distinct(patient_nr, visit) |>
+  mutate(present = "x") |>
+  complete(patient_nr = 1:40, visit = c("b", paste0("v", 1:5)), fill = list(present = "")) |>
+  pivot_wider(names_from = visit, values_from = present) |>
+  arrange(patient_nr) |>
+  rename(Patient = patient_nr) |>
+  knitr::kable(caption = "Faecal samples per patient and visit (x = sample in InStrain)")
+```
+## Donor-patient mapping
+```{r}
+fmt_donor_patients <- patient_treatment_mapping |>
+  filter(treatment_label == "FMT") |>
+  mutate(
+    donor_number = as.numeric(str_extract(chift_donor_id, "\\d+$")),
+    patient_number = as.numeric(str_extract(id, "\\d+$"))
+  ) |>
+  arrange(donor_number, patient_number) |>
+  group_by(chift_donor_id, donor_number) |>
+  summarise(
+    Patients = paste(id, collapse = ", "),
+    .groups = "drop"
+  ) |>
+  arrange(donor_number) |>
+  select(Donor = chift_donor_id, Patients)
+
+knitr::kable(
+  fmt_donor_patients,
+  caption = "Patients who received FMT from each donor"
+)
+```
+
+## Missing samples
+### Consistency between the two InStrain files
+```{r}
+genome_samples <- bind_rows(
+  final_comparison_genomeWide_compare_faeces |>
+    select(sample = name1),
+  final_comparison_genomeWide_compare_faeces |>
+    select(sample = name2)
+) |>
+  distinct()
+
+cluster_samples <- final_comparison_strain_clusters_faeces |>
+  distinct(sample)
+
+missing_samples <- genome_samples |>
+  anti_join(cluster_samples, by = "sample") |>
+  arrange(sample)
+
+extra_cluster_samples <- cluster_samples |>
+  anti_join(genome_samples, by = "sample") |>
+  arrange(sample)
+
+# Summary of sample consistency between the two datasets
+sample_comparison <- tibble(
+  Comparison = c(
+    "Samples in genomeWide_compare but not in strain_clusters",
+    "Samples in strain_clusters but not in genomeWide_compare"
+  ),
+  Number_of_samples = c(
+    nrow(missing_samples),
+    nrow(extra_cluster_samples)
+  )
+)
+
+knitr::kable(
+  sample_comparison,
+  caption = "Comparison of samples between the two InStrain datasets"
+)
+```
+### Samples registered in the metadata but missing from InStrain
+```{r}
+# Sample availability: Metadata compared with InStrain
+
+## Prepare a list of faecal donor and patient samples from metadata
+metadata_sample_overview <- chift_metadata_faeces |>
+  filter(Type %in% c("Patient", "Donor")) |>
+  mutate(
+    sample_name_clean = if_else(
+      str_detect(`Sample name`, "^3100-"),
+      paste0("Pt", `Sample name`),
+      as.character(`Sample name`)
+    ),
+    sample_name_clean = str_remove(sample_name_clean, "\\.bam$")
+  ) |>
+  distinct(sample_name_clean, .keep_all = TRUE) |>
+  mutate(
+    sample_group = Type,
+    visit = str_extract(sample_name_clean, "(?<=_)(b|v[1-5])(?=_)")
+  ) |>
+  select(
+    sample_name_clean,
+    sample_group,
+    ID,
+    Donor,
+    Treatment,
+    Timepoints,
+    visit
+  )
+
+## Identify samples present in the strain-cluster dataset
+strain_cluster_samples <- final_comparison_strain_clusters_faeces |>
+  distinct(sample) |>
+  transmute(
+    sample_name_clean = str_remove(sample, "\\.bam$"),
+    in_strain_clusters = TRUE
+  )
+
+## Identify samples present in the genome-wide comparison dataset
+genomewide_samples_qc <- bind_rows(
+  final_comparison_genomeWide_compare_faeces |>
+    select(sample = name1),
+  final_comparison_genomeWide_compare_faeces |>
+    select(sample = name2)
+) |>
+  distinct(sample) |>
+  transmute(
+    sample_name_clean = str_remove(sample, "\\.bam$"),
+    in_genomewide_compare = TRUE
+  )
+
+## Compare metadata samples with both InStrain datasets
+metadata_sample_availability <- metadata_sample_overview |>
+  left_join(strain_cluster_samples, by = "sample_name_clean") |>
+  left_join(genomewide_samples_qc, by = "sample_name_clean") |>
+  mutate(
+    in_strain_clusters = replace_na(in_strain_clusters, FALSE),
+    in_genomewide_compare = replace_na(in_genomewide_compare, FALSE)
+  )
+
+## Identify samples missing from one or both InStrain datasets
+samples_missing_from_instrain <- metadata_sample_availability |>
+  filter(
+    !in_strain_clusters | !in_genomewide_compare
+  ) |>
+  mutate(
+    missing_from = case_when(
+      !in_strain_clusters & !in_genomewide_compare ~
+        "Both datasets",
+      !in_strain_clusters ~
+        "strain_clusters",
+      !in_genomewide_compare ~
+        "genomeWide_compare"
+    )
+  ) |>
+  arrange(sample_group, sample_name_clean)
+
+## creating table
+knitr::kable(
+  samples_missing_from_instrain |>
+    select(
+      sample_name_clean,
+      sample_group,
+      ID,
+      Timepoints,
+      Treatment,
+      missing_from
+    ),
+  caption = "Faecal donor and patient samples present in metadata but missing from InStrain"
+)
+```
+
+::: {.callout-note}
+## Sub-conclusion
+The data comprise 177 faecal samples: nine donor samples (one per donor), 158 patient samples and ten positive controls. Thirty-eight of the 40 patients have at least one faecal sample; patients 3100-15 and 3100-25 have none. Baseline samples are available for 36 patients, and the number of samples decreases from 31 at v1 and v2 to 16 at v5. The two InStrain files contain identical samples, and only one faecal sample registered in the metadata (3100-31, v2, placebo) is missing from InStrain. The remaining gaps in the visit series therefore appear to be visits without a faecal sample in the metadata, not samples lost during InStrain processing. The incomplete series limits the assessment of persistence over time.
+:::
+
+# Donor-derived strains: Candidates per donor and recipient
+To identify potential donor-derived engraftment, the strains in each donor sample are compared with the strains in samples from the patients who received FMT from that donor. Strains that were already detected in the recipient before FMT cannot be attributed to the donor, so the recipient's baseline sample is used to exclude them.
+
+The analysis is performed separately for each donor and follows the steps below:
+
+1. **Identify FMT recipients:** Identify the patients who received FMT from the donor being investigated.
+2. **Identify donor strain clusters:** Extract all unique genome-cluster combinations identified in the donor's faecal sample.
+3. **Identify shared genome-cluster combinations:** Compare the donor's genome-cluster combinations with those detected in the faecal samples of the FMT recipients to identify potential engraftment candidates.
+4. **Investigate baseline samples:** Determine whether the shared genome-cluster combinations were already detectable in the recipients' baseline samples collected before FMT.
+5. **Investigate post-FMT timepoints:** Determine at which post-FMT timepoints the shared genome-cluster combinations are detected.
+6. **Assess persistence over time:** Investigate whether the same genome-cluster combinations are detected across multiple post-FMT samples, which may indicate persistent engraftment.
+
+## Donor-patient engraftment per donor
+For each donor, the tables show the recipients' sample availability, the number of shared strains at each visit, and for each shared strain the post-FMT visits at which it was detected.
+```{r}
+source(here::here("R/engraftment_functions.R"))
+
+fmt_pairs <- patient_treatment_mapping |>
+  filter(treatment_label == "FMT") |>
+  distinct(ID = id, Donor = chift_donor_id)
+
+eng <- run_engraftment(fmt_pairs, final_comparison_strain_clusters_faeces)
+```
+```{r}
+#| results: asis
+walk(eng$by_donor, print_donor_section, heading = "###")
+```
+## Summary per recipient
+```{r}
+# Post-FMT samples available per recipient (from the visit overview)
+post_fmt_samples <- eng$visit_overview |>
+  group_by(Donor, patient) |>
+  summarise(
+    n_post_fmt_samples = sum(sample_in_instrain & visit != "b"),
+    .groups = "drop"
+  )
+
+# Highest number of post-FMT visits at which a single candidate was detected
+max_persistence <- eng$candidates |>
+  filter(engraftment_candidate) |>
+  group_by(Donor, patient) |>
+  summarise(max_post_fmt_visits = max(n_post_fmt_visits), .groups = "drop")
+
+engraftment_initial <- eng$patient_summary |>
+  left_join(post_fmt_samples, by = c("Donor", "patient")) |>
+  left_join(max_persistence, by = c("Donor", "patient")) |>
+  mutate(
+    max_post_fmt_visits = replace_na(max_post_fmt_visits, 0L),
+    Evidence = case_when(
+      !donor_in_instrain ~ "Donor sample not in InStrain",
+      visits_in_instrain == "none" ~ "No faecal samples in InStrain",
+      n_post_fmt_samples == 0 ~ "No post-FMT samples in InStrain",
+      n_shared_combinations == 0 ~ "No shared combinations",
+      n_candidates == 0 ~ "Shared combinations only at baseline",
+      n_persistent > 0 ~ "Candidates at multiple post-FMT visits",
+      TRUE ~ "Candidates at a single post-FMT visit"
+    ),
+    Evidence = if_else(!has_baseline & n_candidates > 0,
+      paste0(Evidence, " (no baseline sample)"), Evidence
+    )
+  ) |>
+  transmute(
+    Donor = paste("Donor", as.numeric(str_extract(Donor, "\\d+$"))),
+    Patient = str_remove(patient, "^Pt"),
+    `Baseline sample` = if_else(has_baseline, "yes", "no"),
+    `Post-FMT samples` = n_post_fmt_samples,
+    `Shared combinations` = n_shared_combinations,
+    `Candidates (not at baseline)` = n_candidates,
+    `Max post-FMT visits for one candidate` = max_post_fmt_visits,
+    `Preliminary evidence` = Evidence
+  )
+
+knitr::kable(
+  engraftment_initial,
+  caption = "Potential donor-derived engraftment in FMT recipients"
+)
+```
+*Table notes*
+
+The results for all recipients are summarised with an evidence category that describes sample availability and the persistence of candidates. Shared combinations and candidates are identical in these data because no donor strain was detected in a recipient's baseline sample
+
+**Post-FMT samples:** number of post-FMT visits (v1, v2, ...) with a faecal sample in InStrain, i.e. the number of opportunities to detect engraftment. It does not show whether anything was found.
+
+**Max post-FMT visits for one candidate:** the highest number of different post-FMT visits at which a single candidate (a shared genome-cluster combination not detected at baseline) was detected. It cannot exceed the number of post-FMT samples.
+
+```{r}
+engraftment_initial |>
+  count(`Preliminary evidence`, name = "Number of patients", sort = TRUE) |>
+  knitr::kable(caption = "Number of FMT recipients per evidence category")
+```
+
+::: {.callout-note}
+## Sub-conclusion
+Twenty patients received FMT from nine donors (one to four recipients per donor), and engraftment could be assessed in 17 of them; patients 3100-15 and 3100-25 had no faecal samples, and patient 3100-4 had only a baseline sample. In 14 of the 17 assessable recipients, at least one donor strain was detected after FMT but not at baseline (90 recipient-strain pairs, 80 distinct strains). In six recipients (3100-2, -5, -10, -22, -26 and -28, receiving donors 1, 2, 4, 6 and 8) at least one candidate was detected at two or more post-FMT visits, with the largest numbers of candidates in 3100-5 (25), 3100-2 (16), 3100-10 (11) and 3100-26 (10). In the other eight recipients, candidates were detected at a single visit, and five of them had only one or two post-FMT samples. No recipient had any donor strain in the baseline sample, and no donor strains were found in recipients 3100-16, -20 and -35. The findings are consistent with donor-derived engraftment in most assessable recipients. The following sections examine whether the signal can be explained by the recipients' own strains, by widespread strains or by chance.
+:::
+
+# The recipients' own microbiota after FMT
+Donor strains are detected against a background of the recipient's own strains, which also change over time. To interpret the candidates, we describe which patients can be analysed and whether the arms are comparable, how many of each patient's own baseline strains are still detected after treatment, where the strains detected after baseline come from, and how the number of strains changes. Placebo patients show the natural variation without FMT and serve as the reference.
+
+## Patients included in the baseline amalysis
+```{r}
+# One row per patient x visit x strain (genome-cluster combination)
+patient_strains <- final_comparison_strain_clusters_faeces |>
+  mutate(
+    patient = str_extract(sample, "^Pt\\d+-\\d+"),
+    visit = str_extract(sample, "(?<=_)(b|v\\d+)(?=_)")
+  ) |>
+  filter(!is.na(patient), !is.na(visit)) |>
+  distinct(patient, visit, genome, cluster)
+
+# Treatment arm per patient
+arm_info <- patient_treatment_mapping |>
+  transmute(patient = paste0("Pt", id), arm = treatment_label)
+
+# Each patient's own baseline strains
+baseline_strains <- patient_strains |>
+  filter(visit == "b") |>
+  select(patient, genome, cluster) |>
+  mutate(in_baseline = TRUE)
+
+baseline_counts <- baseline_strains |>
+  count(patient, name = "n_baseline_strains")
+```
+
+```{r}
+# Overview of which patients are included in the retention analysis, and why not
+patient_sample_status <- arm_info |>
+  left_join(
+    patient_strains |>
+      group_by(patient) |>
+      summarise(visits_in_instrain = paste(str_sort(unique(visit), numeric = TRUE),
+        collapse = ", "
+      )),
+    by = "patient"
+  ) |>
+  mutate(
+    visits_in_instrain = replace_na(visits_in_instrain, "none"),
+    has_baseline = patient %in% baseline_counts$patient,
+    has_later_samples = patient %in% (patient_strains |>
+      filter(visit != "b") |>
+      pull(patient)),
+    status = case_when(
+      visits_in_instrain == "none" ~ "No samples in InStrain",
+      !has_baseline ~ "No baseline sample",
+      !has_later_samples ~ "Baseline only (no later samples)",
+      TRUE ~ "Included"
+    )
+  )
+
+# Patients that are not included
+patient_sample_status |>
+  filter(status != "Included") |>
+  arrange(arm, status, patient) |>
+  select(arm, patient, visits_in_instrain, status) |>
+  knitr::kable(caption = "Patients not included in the baseline retention analysis")
+
+# Included and excluded patients per arm
+patient_sample_status |>
+  count(arm, status) |>
+  knitr::kable(caption = "Inclusion status per treatment arm")
+```
+
+Patients are not included in the baseline analyses if they have no faecal samples in InStrain, no baseline sample, or only a baseline sample. Three patients were excluded in each arm, so drop-out is balanced between FMT and placebo.
+
+## Comparability of the treatment arms
+Patients were randomised, so differences between the arms at baseline are expected to be due to chance or technical variation. The arms are compared before the baseline analyses, because differences in sample availability or baseline strain numbers could affect the interpretation.
+```{r}
+#| label: comparability-and-change
+
+# Comparability of the arms
+strains_per_sample <- patient_strains |>
+  count(patient, visit, name = "n_strains") |>
+  left_join(arm_info, by = "patient")
+
+followup_samples <- strains_per_sample |>
+  filter(visit != "b") |>
+  count(patient, name = "n_followup")
+
+baseline_overview <- strains_per_sample |>
+  filter(visit == "b") |>
+  select(patient, arm, n_baseline_strains = n_strains) |>
+  left_join(followup_samples, by = "patient") |>
+  mutate(n_followup = replace_na(n_followup, 0L))
+
+med_range <- \(x) paste0(median(x), " (", min(x), "-", max(x), ")")
+
+baseline_overview |>
+  group_by(arm) |>
+  summarise(
+    `Patients with a baseline sample` = n(),
+    `Strains in baseline, median (range)` = med_range(n_baseline_strains),
+    `Patients with follow-up samples` = sum(n_followup > 0),
+    `Follow-up samples per patient, median (range)` = med_range(n_followup[n_followup > 0]),
+    `Total follow-up samples` = sum(n_followup)
+  ) |>
+  rename(Arm = arm) |>
+  knitr::kable(caption = "Comparability of the treatment arms: baseline samples and follow-up samples")
+
+# Available samples per visit and arm
+strains_per_sample |>
+  count(arm, visit) |>
+  pivot_wider(names_from = visit, values_from = n, values_fill = 0, names_sort = TRUE) |>
+  rename(Arm = arm) |>
+  knitr::kable(caption = "Number of samples in InStrain per visit and arm")
+```
+*Table notes*
+
+The tables compare the treatment arms with respect to the number of strains in the baseline sample and the number and timing of follow-up samples in InStrain. Only patients with a baseline sample are included in the first table. Differences in baseline strain numbers or in the available visits between the arms could reflect differences in sequencing depth or sample availability rather than biology and should be considered when the arms are compared.
+
+## Retention of baseline strains following FMT
+If FMT displaces the recipient's own microbiota, fewer baseline strains should be detected after treatment than in placebo patients.
+```{r}
+# Post-baseline strains, flagged by whether they were in the patient's baseline
+retention <- patient_strains |>
+  filter(visit != "b") |>
+  left_join(baseline_strains, by = c("patient", "genome", "cluster")) |>
+  mutate(in_baseline = replace_na(in_baseline, FALSE)) |>
+  group_by(patient, visit) |>
+  summarise(
+    n_strains_in_sample = n(),
+    n_baseline_retained = sum(in_baseline),
+    .groups = "drop"
+  ) |>
+  inner_join(baseline_counts, by = "patient") |>
+  left_join(arm_info, by = "patient") |>
+  mutate(pct_retained = 100 * n_baseline_retained / n_baseline_strains)
+
+stopifnot(all(retention$n_baseline_retained <= retention$n_baseline_strains))
+
+# Creating table
+retention |>
+  mutate(
+    cell = sprintf(
+      "%d/%d (%.0f%%) [%d]",
+      n_baseline_retained, n_baseline_strains,
+      pct_retained, n_strains_in_sample
+    ),
+    patient_nr = as.numeric(str_extract(patient, "\\d+$"))
+  ) |>
+  arrange(arm, patient_nr) |>
+  pivot_wider(
+    id_cols = c(arm, patient, n_baseline_strains),
+    names_from = visit, values_from = cell, names_sort = TRUE
+  ) |>
+  mutate(across(everything(), \(x) replace_na(as.character(x), "–"))) |>
+  knitr::kable(
+    caption = "Baseline strains detected at each later visit: retained / in baseline (%) [total strains in the sample at that visit]"
+  )
+```
+*Table notes*
+
+Each cell shows the number of the patient's own baseline strains that were detected again at that visit, out of all baseline strains, with the percentage in parentheses and the total number of strains detected in the follow-up sample in square brackets. A dash means that no sample was available at that visit. A strain that is not detected may be below the detection limit rather than lost, and a low percentage may reflect few strains detected in the sample (see the number in brackets) rather than a true loss. Percentages are rough when the baseline contains few strains.
+
+```{r}
+# Creating table
+retention |>
+  group_by(arm, visit) |>
+  summarise(
+    n_patients = n(),
+    median_pct_retained = median(pct_retained),
+    min_pct = min(pct_retained),
+    max_pct = max(pct_retained),
+    median_strains_in_sample = median(n_strains_in_sample),
+    .groups = "drop"
+  ) |>
+  arrange(arm, visit) |>
+  knitr::kable(digits = 0, caption = "Retention of baseline strains by arm and visit")
+```
+*Table notes*
+
+The table shows the median, minimum and maximum percentage of each patient's baseline strains detected at each visit. The placebo group indicates the natural stability of the gut strains over time and serves as the reference for the FMT group. Lower retention in the FMT group is consistent with displacement of the patient's own strains but does not prove it. The number of patients decreases at later visits because of missing samples (n_patients).
+
+## Classification of strains as retained, donor-derived, or newly acquired
+Strains detected after baseline are divided into those present at baseline, donor-derived strains and other new strains, to show how much of the change the donor sample explains.
+```{r}
+# Strains found in each donor sample
+donor_strains <- final_comparison_strain_clusters_faeces |>
+  mutate(donor = str_extract(sample, "^ChiFT_donor_\\d+")) |>
+  filter(!is.na(donor)) |>
+  distinct(donor, genome, cluster) |>
+  mutate(in_donor = TRUE)
+
+# Arm and donor per patient (donor is NA for placebo)
+patient_info <- patient_treatment_mapping |>
+  transmute(patient = paste0("Pt", id), arm = treatment_label, donor = chift_donor_id)
+
+# Classify every strain detected after baseline
+post_strains <- patient_strains |>
+  filter(visit != "b") |>
+  semi_join(baseline_counts, by = "patient") |> # only patients with a baseline sample
+  left_join(baseline_strains, by = c("patient", "genome", "cluster")) |>
+  left_join(patient_info, by = "patient") |>
+  left_join(donor_strains, by = c("donor", "genome", "cluster")) |>
+  mutate(
+    in_baseline = replace_na(in_baseline, FALSE),
+    in_donor = replace_na(in_donor, FALSE),
+    category = case_when(
+      in_baseline ~ "baseline",
+      in_donor ~ "donor_derived",
+      TRUE ~ "other_new"
+    )
+  )
+
+# Different strains across visits
+post_samples <- patient_strains |>
+  filter(visit != "b") |>
+  distinct(patient, visit) |>
+  count(patient, name = "n_post_samples")
+
+patient_level <- post_strains |>
+  distinct(patient, arm, donor, genome, cluster, category) |>
+  count(patient, arm, donor, category) |>
+  pivot_wider(names_from = category, values_from = n, values_fill = 0) |>
+  left_join(post_samples, by = "patient") |>
+  mutate(
+    n_total = baseline + donor_derived + other_new,
+    pct_other_new = 100 * other_new / n_total
+  ) |>
+  arrange(arm, as.numeric(str_extract(patient, "\\d+$")))
+
+# Creating table
+patient_level |>
+  transmute(
+    Arm = arm,
+    Patient = str_remove(patient, "^Pt"),
+    Donor = if_else(is.na(donor), "–", paste("Donor", as.numeric(str_extract(donor, "\\d+$")))),
+    `Follow-up samples` = n_post_samples,
+    `Distinct strains after baseline` = n_total,
+    `In baseline` = baseline,
+    `Donor-derived, not in baseline` = donor_derived,
+    `Other new` = other_new,
+    `% other new` = round(pct_other_new)
+  ) |>
+  knitr::kable(caption = "Origin of strains detected after baseline, per patient")
+```
+*Table notes*
+
+Strains detected at any follow-up visit are classified as present in the patient's baseline, donor-derived (found in the patient's donor but not in baseline) or other new (not in baseline and not found in the donor). Counts are distinct strains across all follow-up visits, so patients with more follow-up samples tend to accumulate more distinct strains; the number of follow-up samples is therefore shown. Strains found in both baseline and donor are classified as baseline. Placebo patients have no donor and therefore no donor-derived strains by definition. New means not detected at baseline or donor, not necessarily absent. Each donor is represented by a single sample, so donor strains missed in that sample are classified as other new, which makes this category an upper estimate of non-donor strains in FMT patients.
+
+```{r}
+# Per arm per visit
+visit_level <- post_strains |>
+  count(patient, arm, visit, category) |>
+  mutate(category = factor(category, levels = c("baseline", "donor_derived", "other_new"))) |>
+  pivot_wider(
+    names_from = category, values_from = n,
+    values_fill = 0, names_expand = TRUE
+  ) |>
+  left_join(baseline_counts, by = "patient") |>
+  mutate(
+    n_total = baseline + donor_derived + other_new,
+    pct_retained = 100 * baseline / n_baseline_strains,
+    pct_other_new = 100 * other_new / n_total,
+    pct_donor_derived = 100 * donor_derived / n_total
+  )
+
+# Creating table
+visit_level |>
+  group_by(arm, visit) |>
+  summarise(
+    n_patients = n(),
+    median_strains_in_sample = median(n_total),
+    median_pct_retained = median(pct_retained),
+    median_other_new = median(other_new),
+    min_other_new = min(other_new),
+    max_other_new = max(other_new),
+    median_pct_other_new = median(pct_other_new),
+    median_pct_donor_derived = median(pct_donor_derived),
+    .groups = "drop"
+  ) |>
+  arrange(arm, visit) |>
+  knitr::kable(digits = 0, caption = "Strains detected after baseline by origin, per sample")
+```
+
+*Table notes*
+
+The table summarises one sample per patient and visit, which allows comparison between the arms independent of the number of follow-up samples. median_pct_retained is the share of the patient's baseline strains detected in the sample, and the percentages of other new and donor-derived strains are given as shares of all strains detected in the sample. The placebo group shows the background rate of new strains without FMT, and the number of other new strains in the FMT group should be compared with this. Compare median_strains_in_sample between the arms to judge whether differences reflect detection depth rather than biology. Later visits include fewer patients (n_patients).
+
+## Change in strains
+The number of strains gained and lost shows whether FMT recipients accumulate more strains than placebo patients.
+```{r}
+# Change in the number of strains from baseline
+stopifnot(
+  "Retained strains cannot exceed the strains in the sample" =
+    all(retention$n_baseline_retained <= retention$n_strains_in_sample)
+)
+
+retention |>
+  mutate(
+    lost = n_baseline_strains - n_baseline_retained, # baseline strains not detected again
+    gained = n_strains_in_sample - n_baseline_retained, # strains not in baseline
+    net_change = n_strains_in_sample - n_baseline_strains
+  ) |>
+  group_by(arm, visit) |>
+  summarise(
+    n_patients = n(),
+    median_strains_baseline = median(n_baseline_strains),
+    median_strains_visit = median(n_strains_in_sample),
+    median_lost = median(lost),
+    median_gained = median(gained),
+    median_net_change = median(net_change),
+    min_net_change = min(net_change),
+    max_net_change = max(net_change),
+    .groups = "drop"
+  ) |>
+  arrange(arm, visit) |>
+  knitr::kable(caption = "Change in the number of strains from baseline by arm and visit")
+```
+*Table notes*
+
+Lost is the number of the patient's baseline strains that were not detected in the follow-up sample, and gained is the number of strains detected in the follow-up sample that were not in the baseline sample. Net change is gained minus lost, i.e. the difference in the number of detected strains between the follow-up sample and baseline. Gained strains in the FMT group include donor-derived strains (see the engraftment analysis). The number of detected strains depends on sequencing depth and on the genome coverage required for strain comparison, so a change may reflect detection rather than a true change in the community. The number of patients decreases at later visits (n_patients). Because the FMT group had fewer baseline strains, a larger net change is expected in this group even if the number of strains in follow-up samples is the same; median_strains_visit should therefore be compared between the arms.
+
+::: {.callout-note}
+## Sub-conclusion
+The arms were comparable with respect to drop-out (three patients excluded per arm), follow-up samples (median four per patient in both arms) and available visits, but FMT patients had fewer strains in their baseline samples (median 21 versus 32.5), and four recipients had four strains or fewer (3100-5, -28, -7 and -35). FMT recipients retained a smaller share of their baseline strains than placebo patients (median 5-17% per visit versus 18-51%), whereas the absolute number of lost strains was similar (median 16.5-18 versus 14-23), because a larger share of a smaller number of baseline strains was lost. FMT recipients gained more strains that were not present at baseline (median 28.5-42 versus 18-33 per sample), but the total number of strains per follow-up sample was similar in the two arms (median 31.5-44 versus 35-47.5). The difference therefore reflects a smaller overlap with the recipient's own baseline and not a higher number of strains after FMT. Donor-derived strains made up only a small share of the strains detected after baseline (median 0-6% per sample), so most new strains in FMT recipients are not explained by the donor sample. New strains were also common in placebo patients (median 51-91% of the strains per sample, versus 81-90% in FMT recipients), so novelty alone is not evidence of engraftment, which is why the donor analysis relies on matching to the donor. The findings are consistent with FMT altering the recipients' strain composition, but the lower baseline strain numbers in the FMT group, detection limits and small groups mean that the comparison is descriptive.
+:::
+
+# Is the donor-derived signal specific to the donor?
+The candidates could arise from widespread strains, chance matches or contamination. They are therefore tested in three ways: whether they are found in patients who did not receive the donor (background), whether the method also finds "candidates" when a wrong donor is used (negative controls), and how large a share of the available donor strains the recipients carry compared with chance (engraftment rate). 
+
+## Background: Placebo patients and other patients' baseline samples
+A strain that is also found in placebo patients or in other patients' baseline samples is probably part of the general population and is weaker evidence of donor transfer.
+```{r}
+#| output: false
+# Number of placebo patients with samples (denominators)
+placebo_n <- patient_strains |>
+  left_join(arm_info, by = "patient") |>
+  filter(arm == "Placebo") |>
+  summarise(
+    placebo_patients_with_samples = n_distinct(patient),
+    placebo_patients_with_baseline = n_distinct(patient[visit == "b"])
+  )
+
+knitr::kable(placebo_n, caption = "Placebo patients with samples in InStrain")
+
+# Baseline patients (denominator)
+baseline_denominators <- baseline_strains |>
+  distinct(patient) |>
+  left_join(arm_info, by = "patient") |>
+  count(arm, name = "patients_with_baseline") |>
+  bind_rows(tibble(arm = "All", patients_with_baseline = n_distinct(baseline_strains$patient)))
+
+knitr::kable(baseline_denominators, caption = "Patients with a baseline sample in InStrain")
+```
+
+
+```{r}
+# For every strain: in how many placebo patients is it detected?
+placebo_prevalence <- patient_strains |>
+  left_join(arm_info, by = "patient") |>
+  filter(arm == "Placebo") |>
+  group_by(genome, cluster) |>
+  summarise(
+    n_placebo_any = n_distinct(patient),
+    n_placebo_baseline = n_distinct(patient[visit == "b"]),
+    n_placebo_followup = n_distinct(patient[visit != "b"]),
+    .groups = "drop"
+  )
+
+# Donor-derived candidates in FMT patients, with their prevalence in placebo
+donor_candidates <- post_strains |>
+  filter(category == "donor_derived") |>
+  distinct(patient, donor, genome, cluster) |>
+  left_join(placebo_prevalence, by = c("genome", "cluster")) |>
+  mutate(
+    across(starts_with("n_placebo"), \(x) replace_na(x, 0L)),
+    seen_in_placebo = n_placebo_any > 0,
+    seen_in_placebo_baseline = n_placebo_baseline > 0
+  )
+
+# For every strain: in how many patients' baseline is it detected?
+baseline_prevalence <- baseline_strains |>
+  left_join(arm_info, by = "patient") |>
+  group_by(genome, cluster) |>
+  summarise(
+    n_baseline_patients = n_distinct(patient),
+    n_baseline_fmt = n_distinct(patient[arm == "FMT"]),
+    n_baseline_placebo = n_distinct(patient[arm == "Placebo"]),
+    .groups = "drop"
+  )
+
+# Donor-derived candidates with their baseline prevalence
+candidate_background <- donor_candidates |>
+  left_join(baseline_prevalence, by = c("genome", "cluster")) |>
+  mutate(
+    across(
+      c(n_baseline_patients, n_baseline_fmt, n_baseline_placebo),
+      \(x) replace_na(x, 0L)
+    ),
+    # Strongest candidates: not in any patient's baseline and not in placebo at any visit
+    strict_candidate = n_baseline_patients == 0 & n_placebo_any == 0
+  )
+
+stopifnot(all(candidate_background$n_baseline_patients <=
+  n_distinct(baseline_strains$patient)))
+```
+
+```{r}
+#| output: false
+# Hidden because all were zero which is shown in later table
+
+candidate_background |>
+  group_by(donor, patient) |>
+  summarise(
+    n_candidates = n(),
+    n_in_placebo = sum(n_placebo_any > 0),
+    n_in_other_baselines = sum(n_baseline_patients > 0),
+    n_strict = sum(strict_candidate),
+    .groups = "drop"
+  ) |>
+  mutate(
+    donor_nr = as.numeric(str_extract(donor, "\\d+$")),
+    patient_nr = as.numeric(str_extract(patient, "\\d+$"))
+  ) |>
+  arrange(donor_nr, patient_nr) |>
+  transmute(
+    Donor = paste("Donor", donor_nr),
+    Patient = str_remove(patient, "^Pt"),
+    `Donor-derived candidates` = n_candidates,
+    `Also in placebo (any visit)` =
+      sprintf("%d (%.0f%%)", n_in_placebo, 100 * n_in_placebo / n_candidates),
+    `Also in other patients' baseline` =
+      sprintf("%d (%.0f%%)", n_in_other_baselines, 100 * n_in_other_baselines / n_candidates),
+    `Strongest candidates` =
+      sprintf("%d (%.0f%%)", n_strict, 100 * n_strict / n_candidates)
+  ) |>
+  knitr::kable(caption = "Donor-derived candidates compared with placebo patients and baseline samples from all patients")
+
+# Possible table notes:
+# *Table notes*
+
+# Donor-derived candidates are strains detected in an FMT recipient after baseline, not in the recipient's own baseline sample, but present in the sample from the recipient's donor. The table shows how many of them are also detected in placebo patients at any visit (`r placebo_n$placebo_patients_with_samples` patients with samples) and in baseline samples from other patients of both treatment arms (`r n_distinct(baseline_strains$patient)` patients with a baseline sample). Strains found in these groups are part of the background population and provide weaker evidence of donor-derived engraftment. Strains found in placebo patients only at follow-up are unexpected and should be checked for contamination or batch effects. Strongest candidates are strains that are found in neither group. The comparison is limited by the small number of patients, by one baseline sample per patient and by detection limits, and absence from the comparison groups does not prove that a strain is donor-specific. No statistical testing has been performed.
+```
+
+
+```{r}
+#| label: candidates-in-placebo
+#| results: asis
+
+# Shown only if donor-derived candidates are also detected in placebo patients
+placebo_candidate_list <- donor_candidates |>
+  filter(seen_in_placebo) |>
+  mutate(
+    donor_nr = as.numeric(str_extract(donor, "\\d+$")),
+    patient_nr = as.numeric(str_extract(patient, "\\d+$"))
+  ) |>
+  arrange(desc(n_placebo_any), donor_nr, patient_nr) |>
+  transmute(
+    Donor = paste("Donor", donor_nr),
+    Patient = str_remove(patient, "^Pt"),
+    genome, cluster,
+    `Placebo patients (baseline)` = n_placebo_baseline,
+    `Placebo patients (follow-up)` = n_placebo_followup,
+    `Placebo patients (any visit)` = n_placebo_any
+  )
+
+if (nrow(placebo_candidate_list) > 0) {
+  cat(knitr::kable(
+    placebo_candidate_list,
+    format = "pipe",
+    caption = "Donor-derived candidates also detected in placebo patients"
+  ), sep = "\n")
+
+  cat("\n\n*Table notes*\n\n",
+    "Each row is a donor-derived candidate in an FMT recipient that is also detected in one or more placebo patients, with the number of placebo patients carrying the strain at baseline, at follow-up and at any visit. Candidates detected in several placebo patients are likely to be common background strains. The same strain can appear in several rows if more than one recipient of the same donor carries it. The number of placebo patients should be seen in relation to the number of placebo patients with samples in InStrain.\n\n",
+    sep = ""
+  )
+}
+
+# Strains found in placebo patients only at follow-up are unexpected and should be checked for contamination or batch effects
+```
+
+
+```{r}
+#| label: validation-tests
+#| include: false
+
+# ---------------------------------------------------------------
+# Validation of the strain analyses because 0 of the possible donor-derived strains was found in the placebo samples
+# Part A: integrity checks (rendering stops if one fails)
+# Part B: numbers used in the validation text
+# ---------------------------------------------------------------
+
+strain_key <- \(d) paste(d$genome, d$cluster)
+
+# --- A1. Design: arms, donors and placebo comparison ---
+stopifnot(
+  "Both treatment arms must be present" =
+    all(c("FMT", "Placebo") %in% patient_info$arm),
+  "All FMT recipients must have a donor" =
+    !anyNA(patient_info$donor[patient_info$arm == "FMT"]),
+  "Placebo patients must not have a donor" =
+    all(is.na(patient_info$donor[patient_info$arm == "Placebo"])),
+  "All donors of FMT recipients must have a sample in InStrain" =
+    all(patient_info$donor[patient_info$arm == "FMT"] %in% donor_strains$donor),
+  "The placebo comparison must not be empty" =
+    placebo_n$placebo_patients_with_samples > 0 && nrow(placebo_prevalence) > 0
+)
+
+# --- A2. Classification of strains after baseline ---
+stopifnot(
+  "All patients must be found in the treatment mapping" =
+    !anyNA(post_strains$arm),
+  "Every strain must be classified exactly once" =
+    !anyNA(post_strains$category) &&
+      !anyDuplicated(post_strains[c("patient", "visit", "genome", "cluster")]),
+  "Placebo patients must not have donor-derived strains" =
+    !any(post_strains$arm == "Placebo" & post_strains$category == "donor_derived",
+      na.rm = TRUE
+    ),
+  "Only patients with a baseline sample must be classified" =
+    all(post_strains$patient %in% baseline_counts$patient)
+)
+
+# --- A3. Donor-derived candidates checked against the raw data ---
+stopifnot(
+  "Candidates must be present in the donor's sample" =
+    nrow(anti_join(donor_candidates, donor_strains,
+      by = c("donor", "genome", "cluster")
+    )) == 0,
+  "Candidates must not be present in the recipient's own baseline" =
+    nrow(semi_join(donor_candidates, baseline_strains,
+      by = c("patient", "genome", "cluster")
+    )) == 0,
+  "Candidates must be detected in a post-baseline sample of the recipient" =
+    nrow(anti_join(donor_candidates,
+      filter(patient_strains, visit != "b"),
+      by = c("patient", "genome", "cluster")
+    )) == 0
+)
+
+# --- A4. The function and the step-by-step analysis give the same counts ---
+method_check <- eng$patient_summary |>
+  filter(patient %in% baseline_counts$patient) |>
+  select(patient, n_candidates) |>
+  left_join(count(donor_candidates, patient, name = "n_step2"), by = "patient") |>
+  mutate(n_step2 = replace_na(n_step2, 0L))
+
+stopifnot(
+  "Candidate counts from the function and from the step-by-step analysis must agree" =
+    all(method_check$n_candidates == method_check$n_step2)
+)
+
+# --- A5. Retention and origin tables are consistent ---
+retention_check <- visit_level |>
+  select(patient, visit, baseline, n_total) |>
+  inner_join(
+    retention |> select(patient, visit, n_baseline_retained, n_strains_in_sample),
+    by = c("patient", "visit")
+  )
+
+stopifnot(
+  "Retention and origin tables must cover the same samples" =
+    nrow(retention_check) == nrow(visit_level) && nrow(visit_level) == nrow(retention),
+  "Retained baseline strains must agree between the two analyses" =
+    all(retention_check$baseline == retention_check$n_baseline_retained),
+  "Strains per sample must agree between the two analyses" =
+    all(retention_check$n_total == retention_check$n_strains_in_sample),
+  "Retained strains cannot exceed the strains in baseline" =
+    all(retention$n_baseline_retained <= retention$n_baseline_strains)
+)
+
+# --- A6. Placebo overlap: join-based result equals an independent calculation ---
+placebo_keys <- patient_strains |>
+  semi_join(filter(patient_info, arm == "Placebo"), by = "patient") |>
+  strain_key()
+candidate_keys <- strain_key(distinct(donor_candidates, genome, cluster))
+n_cand_placebo_independent <- length(intersect(candidate_keys, placebo_keys))
+
+stopifnot(
+  "Placebo overlap must agree between the join-based and the independent method" =
+    n_cand_placebo_independent ==
+      nrow(distinct(filter(donor_candidates, seen_in_placebo), genome, cluster))
+)
+
+# --- A7. Baseline overlap: join-based result equals an independent calculation ---
+baseline_keys <- strain_key(baseline_strains)
+stopifnot(
+  "Baseline overlap must agree between the join-based and the independent method" =
+    length(intersect(candidate_keys, baseline_keys)) ==
+      nrow(distinct(filter(candidate_background, n_baseline_patients > 0), genome, cluster))
+)
+
+# --- B. Numbers for the validation text ---
+individual_counts <- final_comparison_strain_clusters_faeces |>
+  mutate(individual = str_extract(sample, "^(Pt\\d+-\\d+|ChiFT_donor_\\d+)")) |>
+  filter(!is.na(individual)) |>
+  distinct(individual, genome, cluster) |>
+  count(genome, cluster, name = "n_individuals")
+
+candidate_individuals <- semi_join(individual_counts, donor_candidates,
+  by = c("genome", "cluster")
+)
+donor_strains_distinct <- distinct(donor_strains, genome, cluster)
+
+validation <- list(
+  n_patients = nrow(patient_sample_status),
+  n_not_included = sum(patient_sample_status$status != "Included"),
+  n_strains = nrow(individual_counts),
+  pct_single_individual = round(100 * mean(individual_counts$n_individuals == 1)),
+  n_candidates = nrow(distinct(donor_candidates, genome, cluster)),
+  max_individuals_candidate = max(candidate_individuals$n_individuals),
+  median_individuals_candidate = median(candidate_individuals$n_individuals),
+  n_placebo = placebo_n$placebo_patients_with_samples,
+  n_placebo_baseline = placebo_n$placebo_patients_with_baseline,
+  n_candidates_in_placebo = n_cand_placebo_independent,
+  n_donor_strains = nrow(donor_strains_distinct),
+  n_baseline_patients = n_distinct(baseline_strains$patient),
+  n_candidates_in_other_baselines = sum(candidate_background$n_baseline_patients > 0),
+  n_donor_strains_in_placebo = nrow(inner_join(donor_strains_distinct,
+    placebo_prevalence,
+    by = c("genome", "cluster")
+  ))
+)
+
+# The checks confirm that treatment arms and donor assignments are complete and that placebo patients have no donor, that every strain detected after baseline is classified exactly once, and that every donor-derived candidate is present in the donor sample, absent from the recipient's own baseline sample and detected in a post-baseline sample of the recipient. They also confirm that the step-by-step analysis and the donor-recipient function give identical candidate counts, that the baseline retention and strain origin tables are based on the same samples, and that the overlap with the placebo group is the same when calculated by an independent method.
+```
+
+```{r}
+# Numbers from the validation chunk needed in HTML for understanding
+# Distribution of strains by number of individuals carrying them
+group_individuals <- \(n) if_else(n >= 4, "4 or more", as.character(n))
+
+strain_sharing <- full_join(
+  individual_counts |>
+    count(group = group_individuals(n_individuals), name = "All strains"),
+  candidate_individuals |>
+    count(group = group_individuals(n_individuals), name = "Donor-derived candidates"),
+  by = "group"
+) |>
+  mutate(across(-group, \(x) replace_na(x, 0L))) |>
+  arrange(group)
+
+strain_sharing |>
+  bind_rows(summarise(strain_sharing, group = "Total", across(-group, sum))) |>
+  rename(`Individuals carrying the strain` = group) |>
+  knitr::kable(caption = "Number of individuals (patients and donors) carrying each strain")
+
+# Donor strains that are also detected in placebo patients
+donor_strains |>
+  inner_join(placebo_prevalence, by = c("genome", "cluster")) |>
+  transmute(
+    Donor = paste("Donor", as.numeric(str_extract(donor, "\\d+$"))),
+    Strain = cluster,
+    `Placebo patients (baseline)` = n_placebo_baseline,
+    `Placebo patients (follow-up)` = n_placebo_followup,
+    `Placebo patients (any visit)` = n_placebo_any
+  ) |>
+  knitr::kable(caption = "Donor strains also detected in placebo patients")
+```
+*Table notes*
+
+Individuals are patients and donors. Donor-derived candidates are also counted among all strains. A strain found in two individuals is typically carried by a donor and one of its recipients. The second table shows donor strains, whether or not they were classified as candidates, that were also found in placebo patients.
+
+**Summary of the background check**
+Of the `r validation$n_candidates` distinct donor-derived candidate strains (`r nrow(donor_candidates)` recipient-strain pairs in `r n_distinct(donor_candidates$patient)` FMT recipients), `r validation$n_candidates_in_placebo` were detected in the `r validation$n_placebo` placebo patients with samples in InStrain (`r validation$n_placebo_baseline` with a baseline sample) and `r validation$n_candidates_in_other_baselines` in baseline samples from other patients (`r validation$n_baseline_patients` patients with a baseline sample across both arms). The comparison is able to detect shared strains, because `r validation$n_donor_strains_in_placebo` of `r validation$n_donor_strains` donor strains were detected in placebo patients (second table below). Strain clusters are highly specific (first table below): `r validation$pct_single_individual`% of the `r validation$n_strains` strains were detected in only one individual, and each candidate was detected in at most `r validation$max_individuals_candidate` individuals (median `r validation$median_individuals_candidate`), consistent with transfer from the donor to its recipients rather than widespread background strains. `r nrow(donor_strains) - nrow(donor_strains_distinct)` donor strains were shared between donors.
+
+## Negative controls: wrong donor and placebo
+If the method is specific, it should rarely find candidates when recipients are paired with a donor they did not receive, or when placebo patients are paired with any donor.
+```{r}
+# Patients that can be assessed (baseline + at least one later sample)
+assessable <- unique(retention$patient)
+
+all_donors <- sort(unique(fmt_pairs$Donor))
+
+# Placebo patients paired with every donor
+placebo_pairs <- patient_treatment_mapping |>
+  filter(treatment_label == "Placebo") |>
+  distinct(ID = id) |>
+  tidyr::crossing(Donor = all_donors)
+
+# FMT recipients paired with every donor they did NOT receive
+wrong_pairs <- fmt_pairs |>
+  rename(own_donor = Donor) |>
+  tidyr::crossing(Donor = all_donors) |>
+  filter(Donor != own_donor) |>
+  select(ID, Donor)
+
+eng_placebo <- run_engraftment(placebo_pairs, final_comparison_strain_clusters_faeces)
+eng_wrong <- run_engraftment(wrong_pairs, final_comparison_strain_clusters_faeces)
+
+# Strains from each recipient's own donor. Strains that two donors share are removed
+# from the wrong-donor candidates, so they are not counted as a wrong-donor match
+own_donor_strains <- patient_info |>
+  filter(arm == "FMT") |>
+  select(patient, own_donor = donor) |>
+  inner_join(
+    donor_strains |> select(own_donor = donor, genome, cluster),
+    by = "own_donor", relationship = "many-to-many"
+  ) |>
+  select(patient, genome, cluster)
+
+# Number of candidates for every patient-donor pair (also pairs with 0)
+count_candidates <- function(res, exclude = NULL) {
+  cand <- res$candidates |> filter(engraftment_candidate)
+  if (!is.null(exclude)) {
+    cand <- anti_join(cand, exclude, by = c("patient", "genome", "cluster"))
+  }
+  res$patient_summary |>
+    select(Donor, patient) |>
+    left_join(count(cand, Donor, patient, name = "n_cand"), by = c("Donor", "patient")) |>
+    mutate(n_cand = replace_na(n_cand, 0L))
+}
+
+# Check that the function reproduces the candidate counts from the main analysis
+stopifnot(all(count_candidates(eng)$n_cand == eng$patient_summary$n_candidates))
+
+pairs_all <- bind_rows(
+  count_candidates(eng) |> mutate(group = "FMT recipient, own donor"),
+  count_candidates(eng_wrong, own_donor_strains) |> mutate(group = "FMT recipient, other donors"),
+  count_candidates(eng_placebo) |> mutate(group = "Placebo, all donors")
+) |>
+  filter(patient %in% assessable)
+
+# Creating table
+group_order <- c("FMT recipient, own donor", "FMT recipient, other donors", "Placebo, all donors")
+
+patient_any <- pairs_all |>
+  group_by(group, patient) |>
+  summarise(any_candidate = any(n_cand > 0), .groups = "drop") |>
+  group_by(group) |>
+  summarise(patients_with_candidates = sum(any_candidate), .groups = "drop")
+
+pairs_all |>
+  group_by(group) |>
+  summarise(
+    n_patients = n_distinct(patient),
+    n_pairs = n(),
+    pairs_with_candidates = sum(n_cand > 0),
+    pct_pairs = 100 * mean(n_cand > 0),
+    median_candidates = median(n_cand),
+    max_candidates = max(n_cand),
+    .groups = "drop"
+  ) |>
+  left_join(patient_any, by = "group") |>
+  arrange(match(group, group_order)) |>
+  transmute(
+    Comparison = group,
+    Patients = n_patients,
+    `Patient-donor pairs` = n_pairs,
+    `Pairs with candidates` = sprintf("%d (%.0f%%)", pairs_with_candidates, pct_pairs),
+    `Patients with candidates` = sprintf("%d (%.0f%%)", patients_with_candidates, 100 * patients_with_candidates / n_patients),
+    `Median candidates per pair` = median_candidates,
+    `Max candidates in a pair` = max_candidates
+  ) |>
+  knitr::kable(caption = "Donor-derived candidates with the correct donor compared with wrong donors and placebo")
+```
+*Table notes*
+
+Candidates are strains detected after baseline, not in the patient's own baseline sample, but present in the sample from the donor in the pair. Only patients with a baseline sample and at least one later sample are included. Own donor is the actual FMT pairing. For the other two comparisons, each patient is paired with donors who were not given to that patient (FMT recipients: the other eight donors; placebo patients: all nine donors), so the same patient contributes several pairs and the pairs are not independent. Strains that the other donor shares with the recipient's own donor are not counted as candidates in the wrong-donor pairs. Candidates found with the wrong donor or in placebo patients illustrate how often the method identifies donor strains without a real donor-recipient relationship, and the rate is a measure of the background level of false matches. 
+
+```{r}
+#| label: control-matches
+
+# --- 1. Control matches: FMT recipients paired with other donors, and placebo patients ---
+
+# Number of individuals (patients + donors) carrying each strain
+strain_individuals <- final_comparison_strain_clusters_faeces |>
+  mutate(individual = str_extract(sample, "^(Pt\\d+-\\d+|ChiFT_donor_\\d+)")) |>
+  filter(!is.na(individual)) |>
+  distinct(individual, genome, cluster) |>
+  count(genome, cluster, name = "n_individuals")
+
+control_matches <- bind_rows(
+  eng_wrong$candidates |> mutate(group = "FMT recipient, other donor"),
+  eng_placebo$candidates |> mutate(group = "Placebo")
+) |>
+  filter(engraftment_candidate, patient %in% assessable) |>
+  anti_join(own_donor_strains, by = c("patient", "genome", "cluster")) |>
+  left_join(baseline_prevalence |> select(genome, cluster, n_baseline_patients),
+    by = c("genome", "cluster")
+  ) |>
+  left_join(placebo_prevalence |> select(genome, cluster, n_placebo_any),
+    by = c("genome", "cluster")
+  ) |>
+  left_join(strain_individuals, by = c("genome", "cluster")) |>
+  mutate(
+    across(c(n_baseline_patients, n_placebo_any), \(x) replace_na(x, 0L)),
+    # A placebo patient carrying the strain herself must not count as background
+    n_placebo_other = n_placebo_any - (group == "Placebo"),
+    origin = if_else(n_baseline_patients > 0 | n_placebo_other > 0,
+      "Background strain", "Not found in background"
+    )
+  )
+
+stopifnot(
+  "Control matches must be unique per patient, donor and strain" =
+    !anyDuplicated(control_matches[c("group", "patient", "Donor", "genome", "cluster")])
+)
+
+# --- 2. Table: matches per comparison ---
+pairs_tested <- pairs_all |>
+  filter(group != "FMT recipient, own donor") |>
+  mutate(group = case_when(
+    group == "FMT recipient, other donors" ~ "FMT recipient, other donor",
+    group == "Placebo, all donors" ~ "Placebo"
+  )) |>
+  count(group, name = "pairs_tested")
+
+control_matches |>
+  mutate(
+    group = factor(group, levels = c("FMT recipient, other donor", "Placebo")),
+    origin = factor(origin, levels = c("Background strain", "Not found in background"))
+  ) |>
+  count(group, origin, .drop = FALSE) |>
+  pivot_wider(names_from = origin, values_from = n) |>
+  mutate(group = as.character(group)) |>
+  left_join(pairs_tested, by = "group") |>
+  transmute(
+    Comparison = group,
+    `Patient-donor pairs tested` = pairs_tested,
+    `Matches (recipient-strain pairs)` = `Background strain` + `Not found in background`,
+    `of which background strains` = `Background strain`,
+    `of which not found in background` = `Not found in background`
+  ) |>
+  knitr::kable(caption = "Donor-derived candidates in the negative controls, by origin of the matching strain")
+
+
+# --- 3. Table: one row per matching strain ---
+control_matches |>
+  mutate(
+    donor_nr = as.numeric(str_extract(Donor, "\\d+$")),
+    who = paste0(str_remove(patient, "^Pt"), " (", post_fmt_visits, ")")
+  ) |>
+  group_by(cluster) |>
+  summarise(
+    matched_donors = paste(sort(unique(donor_nr)), collapse = ", "),
+    recipients = paste(who[group == "FMT recipient, other donor"], collapse = "; "),
+    placebo = paste(who[group == "Placebo"], collapse = "; "),
+    n_baseline_patients = max(n_baseline_patients),
+    n_placebo_carriers = max(n_placebo_any),
+    n_individuals = max(n_individuals),
+    origin = paste(sort(unique(origin)), collapse = " / "),
+    .groups = "drop"
+  ) |>
+  mutate(across(c(recipients, placebo), \(x) if_else(x == "", "–", x))) |>
+  arrange(desc(str_detect(origin, "Not found")), cluster) |>
+  transmute(
+    Strain = cluster,
+    `Matched donor(s)` = matched_donors,
+    `FMT recipients (visit)` = recipients,
+    `Placebo patients (visit)` = placebo,
+    `Patients with the strain in baseline` = n_baseline_patients,
+    `Placebo patients carrying the strain` = n_placebo_carriers,
+    `Individuals carrying strain` = n_individuals,
+    Classification = origin
+  ) |>
+  knitr::kable(caption = "Strains behind the negative-control matches")
+
+# --- 4. Table: every sample carrying a strain that is not found in the background ---
+unexplained_strains <- control_matches |>
+  filter(origin == "Not found in background") |>
+  distinct(genome, cluster)
+
+carriers_unexplained <- final_comparison_strain_clusters_faeces |>
+  semi_join(unexplained_strains, by = c("genome", "cluster")) |>
+  mutate(
+    individual = str_extract(sample, "^(Pt\\d+-\\d+|ChiFT_donor_\\d+)"),
+    visit = str_extract(sample, "(?<=_)(b|v\\d+)(?=_)")
+  ) |>
+  left_join(patient_info |> select(patient, arm, donor), by = c("individual" = "patient")) |>
+  transmute(
+    Strain = cluster,
+    Individual = str_remove(individual, "^Pt"),
+    Type = if_else(str_starts(individual, "ChiFT_donor"), "Donor", arm),
+    `Received donor` = if_else(is.na(donor), "–",
+      paste("Donor", as.numeric(str_extract(donor, "\\d+$")))
+    ),
+    Visit = visit,
+    `Sample ID` = str_extract(sample, "N\\d+-\\d+_S\\d+")
+  ) |>
+  arrange(Strain, Type, Individual)
+
+if (nrow(carriers_unexplained) == 0) {
+  cat("All control matches were found in the background.")
+} else {
+  knitr::kable(carriers_unexplained,
+    caption = "Samples carrying strains that are not found in the background"
+  )
+}
+
+# --- 5. Are the own-donor candidates specific to their donor? ---
+carriers <- patient_strains |>
+  semi_join(distinct(donor_candidates, genome, cluster), by = c("genome", "cluster")) |>
+  left_join(patient_info |> select(patient, donor_of_carrier = donor), by = "patient") |>
+  distinct(genome, cluster, patient, donor_of_carrier)
+
+candidate_specificity <- donor_candidates |>
+  distinct(genome, cluster, donor) |>
+  left_join(carriers, by = c("genome", "cluster"), relationship = "many-to-many") |>
+  group_by(genome, cluster, donor) |>
+  summarise(
+    n_carriers_other_donor = n_distinct(patient[!is.na(donor_of_carrier) & donor_of_carrier != donor]),
+    n_carriers_placebo = n_distinct(patient[is.na(donor_of_carrier)]),
+    .groups = "drop"
+  )
+
+# --- 6. Numbers for the text ---
+plural <- \(n, one, many = paste0(one, "s")) if_else(n == 1, one, many)
+
+pair_stats <- pairs_all |>
+  group_by(group) |>
+  summarise(n_pairs = n(), n_with = sum(n_cand > 0), .groups = "drop")
+pair_value <- \(g, col) pair_stats[[col]][pair_stats$group == g]
+
+is_unexplained <- control_matches$origin == "Not found in background"
+
+control_summary <- list(
+  own_n = pair_value("FMT recipient, own donor", "n_pairs"),
+  own_with = pair_value("FMT recipient, own donor", "n_with"),
+  own_persistent = sum(eng$patient_summary$n_persistent > 0 &
+    eng$patient_summary$patient %in% assessable),
+  wrong_n = pair_value("FMT recipient, other donors", "n_pairs"),
+  wrong_with = pair_value("FMT recipient, other donors", "n_with"),
+  placebo_n = pair_value("Placebo, all donors", "n_pairs"),
+  placebo_with = pair_value("Placebo, all donors", "n_with"),
+  n_matches = nrow(control_matches),
+  n_strains = n_distinct(control_matches$cluster),
+  n_matches_background = sum(!is_unexplained),
+  n_strains_background = n_distinct(control_matches$cluster[!is_unexplained]),
+  n_matches_unexplained = sum(is_unexplained),
+  n_strains_unexplained = n_distinct(control_matches$cluster[is_unexplained]),
+  unexplained_strains = paste(unique(control_matches$cluster[is_unexplained]), collapse = ", "),
+  max_visits_control = max(c(0, control_matches$n_post_fmt_visits)),
+  max_visits_unexplained = max(c(0, control_matches$n_post_fmt_visits[is_unexplained])),
+  n_candidates = nrow(candidate_specificity),
+  n_not_specific = sum(candidate_specificity$n_carriers_other_donor > 0 |
+    candidate_specificity$n_carriers_placebo > 0)
+)
+```
+
+*Table notes*
+
+Control matches are strains detected after baseline, not in the patient's own baseline sample, but present in the sample from a donor the patient did not receive. Matches that the recipient's own donor also carries are excluded. A match is classified as a background strain if the strain is also detected in baseline samples from other patients or in other placebo patients; otherwise it is classified as not found in the background. In the table of strains, "Patients with the strain in baseline" is the number of patients in whose baseline sample the strain was detected, and "Placebo patients carrying the strain" counts all placebo patients in which the strain was detected, including a placebo patient with a match. For classification, however, a placebo patient is not counted as background for her own match. 
+
+**Summary of the negative controls**
+To estimate how often the method identifies donor-derived candidates without a real donor-recipient relationship, the analysis was repeated with FMT recipients paired with donors they did not receive and with placebo patients paired with all donors. Candidates were found in `r control_summary$wrong_with` of `r control_summary$wrong_n` wrong-donor pairs (`r round(100 * control_summary$wrong_with / control_summary$wrong_n)`%) and in `r control_summary$placebo_with` of `r control_summary$placebo_n` placebo pairs (`r round(100 * control_summary$placebo_with / control_summary$placebo_n)`%), compared with `r control_summary$own_with` of `r control_summary$own_n` pairs (`r round(100 * control_summary$own_with / control_summary$own_n)`%) with the correct donor. No control match was detected at more than `r control_summary$max_visits_control` post-FMT `r plural(control_summary$max_visits_control, "visit")`, whereas `r control_summary$own_persistent` of the `r control_summary$own_n` recipients had at least one candidate detected at two or more visits with their own donor.
+
+The `r control_summary$n_matches` control matches were caused by `r control_summary$n_strains` `r plural(control_summary$n_strains, "strain")`. `r control_summary$n_matches_background` matches (`r control_summary$n_strains_background` `r plural(control_summary$n_strains_background, "strain")`) were widespread background strains that were also detected in baseline samples from other patients or in other placebo patients, and these are excluded by the background filter. The remaining `r control_summary$n_matches_unexplained` matches (`r control_summary$n_strains_unexplained` `r plural(control_summary$n_strains_unexplained, "strain")`: `r control_summary$unexplained_strains`) were not found in the background and were detected at no more than `r control_summary$max_visits_unexplained` post-FMT `r plural(control_summary$max_visits_unexplained, "visit")` per patient. Possible explanations include donor strains carried by several donors but detected in only one donor sample, a shared exposure, or contamination, and this has not been investigated. Of the `r control_summary$n_candidates` donor-derived candidate strains, `r control_summary$n_not_specific` were also detected in patients who received another donor or in placebo patients.
+
+## Engraftment rate
+The engraftment rate puts the number of candidates in relation to the donor strains that could have been transferred, which makes the correct donor, wrong donors and placebo comparable.
+```{r}
+#| label: engraftment-rate
+
+# Donor strains available for engraftment: found in the donor sample, but not in the
+# patient's own baseline (wrong-donor pairs: also not carried by the patient's own donor)
+avail_counts <- pairs_all |>
+  select(group, Donor, patient) |>
+  inner_join(donor_strains |> select(Donor = donor, genome, cluster),
+    by = "Donor", relationship = "many-to-many"
+  ) |>
+  anti_join(baseline_strains, by = c("patient", "genome", "cluster")) |>
+  left_join(own_donor_strains |> mutate(own_donor_strain = TRUE),
+    by = c("patient", "genome", "cluster")
+  ) |>
+  mutate(own_donor_strain = replace_na(own_donor_strain, FALSE)) |>
+  filter(!(group == "FMT recipient, other donors" & own_donor_strain)) |>
+  count(group, Donor, patient, name = "n_available")
+
+pair_rates <- pairs_all |>
+  left_join(avail_counts, by = c("group", "Donor", "patient")) |>
+  mutate(
+    n_available = replace_na(n_available, 0L),
+    rate = if_else(n_available > 0, 100 * n_cand / n_available, 0)
+  )
+
+stopifnot(
+  "Candidates cannot exceed the donor strains available for engraftment" =
+    all(pair_rates$n_cand <= pair_rates$n_available)
+)
+
+# --- Table 1: rate per comparison ---
+group_order <- c("FMT recipient, own donor", "FMT recipient, other donors", "Placebo, all donors")
+
+rate_summary <- pair_rates |>
+  group_by(group) |>
+  summarise(
+    pairs = n(),
+    strains_available = sum(n_available),
+    candidates = sum(n_cand),
+    pooled_rate = 100 * candidates / strains_available,
+    median_rate = median(rate),
+    min_rate = min(rate),
+    max_rate = max(rate),
+    .groups = "drop"
+  ) |>
+  arrange(match(group, group_order))
+
+rate_summary |>
+  transmute(
+    Comparison = group,
+    `Patient-donor pairs` = pairs,
+    `Donor strains available` = strains_available,
+    Candidates = candidates,
+    `Pooled rate (%)` = round(pooled_rate, 2),
+    `Median rate per pair (%)` = round(median_rate, 1),
+    `Range (%)` = sprintf("%.1f-%.1f", min_rate, max_rate),
+  ) |>
+  knitr::kable(caption = "Engraftment rate with the correct donor compared with wrong donors and placebo")
+```
+*Table notes*
+
+The engraftment rate is the number of donor-derived candidates divided by the number of donor strains available for engraftment, i.e. strains detected in the donor sample that were not detected in the patient's own baseline sample. Candidates are strains detected after baseline. For wrong-donor pairs, strains carried by the patient's own donor are excluded from both numerator and denominator. The pooled rate sums candidates and available strains over all pairs, and the median is calculated per pair. Wrong-donor and placebo pairs estimate the rate expected without a real donor-recipient relationship. 
+
+```{r}
+# --- Table 2: per recipient, own donor compared with the eight other donors ---
+own_g <- "FMT recipient, own donor"
+other_g <- "FMT recipient, other donors"
+
+recipient_rates <- pair_rates |>
+  filter(group != "Placebo, all donors") |>
+  group_by(patient) |>
+  summarise(
+    Donor = Donor[group == own_g],
+    n_available = n_available[group == own_g],
+    n_cand = n_cand[group == own_g],
+    own_rate = rate[group == own_g],
+    best_other_rate = max(rate[group == other_g]),
+    n_other_higher = sum(rate[group == other_g] > own_rate),
+    .groups = "drop"
+  )
+
+recipient_rates |>
+  left_join(post_fmt_samples, by = c("Donor", "patient")) |>
+  mutate(
+    donor_nr = as.numeric(str_extract(Donor, "\\d+$")),
+    patient_nr = as.numeric(str_extract(patient, "\\d+$"))
+  ) |>
+  arrange(donor_nr, patient_nr) |>
+  transmute(
+    Donor = paste("Donor", donor_nr),
+    Patient = str_remove(patient, "^Pt"),
+    `Post-FMT samples` = n_post_fmt_samples,
+    `Donor strains available` = n_available,
+    Candidates = n_cand,
+    `Rate (%)` = round(own_rate, 1),
+    `Highest rate with another donor (%)` = round(best_other_rate, 1),
+    `Other donors with a higher rate (of 8)` = n_other_higher,
+    `Own donor has the highest rate` = case_when(
+      own_rate > best_other_rate ~ "yes",
+      own_rate == best_other_rate ~ "tie",
+      TRUE ~ "no"
+    )
+  ) |>
+  knitr::kable(caption = "Engraftment rate per recipient with the correct donor compared with the other donors")
+```
+*Table notes*
+
+Each recipient is compared with all nine donors. The rate is the share of the donor's available strains that were detected after baseline, and the table shows the rate with the recipient's own donor, the highest rate with any of the eight other donors, and the number of other donors with a higher rate. A tie means that the own and the best other donor have the same rate, which includes recipients without candidates. The rate depends on the number of post-FMT samples, because more samples give more opportunities for detection, and on detection limits in the single donor sample. A rate based on one or two candidates is fragile.
+
+## Engraftment rate by visit
+To see when the donor strains are detected, the engraftment rate is calculated for the early visits (v1-v2) and separately for each follow-up visit. A strain only counts at a visit if it was detected in the sample from that visit, so the rate at a single visit is expected to be lower than the rate over all visits, which counts a strain if it was detected at any visit.
+
+```{r}
+#| label: engraftment-rate-by-visit
+
+# Donor strains available for engraftment in each patient-donor pair
+# (same definition as in the engraftment-rate analysis)
+available_strains <- pairs_all |>
+  select(group, Donor, patient) |>
+  inner_join(donor_strains |> select(Donor = donor, genome, cluster),
+    by = "Donor", relationship = "many-to-many"
+  ) |>
+  anti_join(baseline_strains, by = c("patient", "genome", "cluster")) |>
+  left_join(own_donor_strains |> mutate(own_donor_strain = TRUE),
+    by = c("patient", "genome", "cluster")
+  ) |>
+  mutate(own_donor_strain = replace_na(own_donor_strain, FALSE)) |>
+  filter(!(group == "FMT recipient, other donors" & own_donor_strain)) |>
+  select(group, Donor, patient, genome, cluster)
+
+# Strains detected after baseline, per patient and visit
+followup_strains <- patient_strains |>
+  filter(visit != "b") |>
+  select(patient, visit, genome, cluster)
+
+visits <- str_sort(unique(followup_strains$visit), numeric = TRUE)
+
+# --- Visits v1-v2 compared with all visits, for the same patients ---
+early_visits <- c("v1", "v2")
+
+# Only patients with a sample at v1 or v2 are included
+patients_early <- followup_strains |>
+  filter(visit %in% early_visits) |>
+  distinct(patient)
+
+detected_early <- followup_strains |>
+  filter(visit %in% early_visits) |>
+  distinct(patient, genome, cluster) |>
+  mutate(early = TRUE)
+
+detected_any <- followup_strains |>
+  distinct(patient, genome, cluster) |>
+  mutate(any_visit = TRUE)
+
+early_vs_all <- available_strains |>
+  semi_join(patients_early, by = "patient") |>
+  left_join(detected_early, by = c("patient", "genome", "cluster")) |>
+  left_join(detected_any, by = c("patient", "genome", "cluster")) |>
+  mutate(across(c(early, any_visit), \(x) replace_na(x, FALSE)))
+
+early_summary <- early_vs_all |>
+  group_by(group) |>
+  summarise(
+    patients = n_distinct(patient),
+    available = n(),
+    early_n = sum(early),
+    any_n = sum(any_visit),
+    .groups = "drop"
+  ) |>
+  arrange(match(group, group_order))
+
+# --- Rate at each visit: only patients with a sample at that visit are included ---
+rate_by_visit <- map(visits, \(v) {
+  patients_v <- followup_strains |>
+    filter(visit == v) |>
+    distinct(patient)
+  detected_v <- followup_strains |>
+    filter(visit == v) |>
+    select(patient, genome, cluster) |>
+    mutate(detected = TRUE)
+  available_strains |>
+    semi_join(patients_v, by = "patient") |>
+    left_join(detected_v, by = c("patient", "genome", "cluster")) |>
+    mutate(detected = replace_na(detected, FALSE), visit = v)
+}) |>
+  list_rbind()
+
+visit_summary <- rate_by_visit |>
+  group_by(group, visit) |>
+  summarise(
+    patients = n_distinct(patient), available = n(),
+    detected = sum(detected), .groups = "drop"
+  )
+
+# --- Automated checks ---
+fmt_patients <- visit_summary |>
+  filter(group != "Placebo, all donors") |>
+  group_by(visit) |>
+  summarise(n_counts = n_distinct(patients), .groups = "drop")
+
+stopifnot(
+  "Available strains must agree with the engraftment-rate analysis" =
+    nrow(available_strains) == sum(rate_summary$strains_available),
+  "The rate at v1-v2 cannot be higher than the rate over all visits" =
+    all(early_summary$early_n <= early_summary$any_n),
+  "FMT recipients must be the same patients in both FMT comparisons" =
+    all(fmt_patients$n_counts == 1),
+  "Detections per visit must agree with the number of candidate-visit pairs" =
+    sum(visit_summary$detected[visit_summary$group == "FMT recipient, own donor"]) ==
+      sum(eng$candidates$n_post_fmt_visits[eng$candidates$engraftment_candidate]),
+  "Detections in the controls must agree with the negative-control matches" =
+    sum(visit_summary$detected[visit_summary$group != "FMT recipient, own donor"]) ==
+      sum(control_matches$n_post_fmt_visits)
+)
+
+# --- Numbers for the text ---
+own_early <- early_summary |> filter(group == "FMT recipient, own donor")
+early_text <- list(
+  patients = own_early$patients,
+  early_pct = round(100 * own_early$early_n / own_early$available, 1),
+  any_pct = round(100 * own_early$any_n / own_early$available, 1),
+  share_early = round(100 * own_early$early_n / own_early$any_n)
+)
+
+# --- Table 1: v1-v2 compared with all visits ---
+early_summary |>
+  transmute(
+    Comparison = group,
+    Patients = patients,
+    `Donor strains available` = format(available, big.mark = ","),
+    `Detected at v1-v2` = sprintf("%d (%.2f%%)", early_n, 100 * early_n / available),
+    `Detected at any visit` = sprintf("%d (%.2f%%)", any_n, 100 * any_n / available)
+  ) |>
+  knitr::kable(caption = "Engraftment rate at visits v1-v2 compared with all visits, for the same patients")
+
+# --- Table 2: rate at each visit ---
+visit_summary |>
+  mutate(cell = sprintf(
+    "%.2f%% (%d/%s)", 100 * detected / available, detected,
+    format(available, big.mark = ",")
+  )) |>
+  select(group, visit, cell) |>
+  pivot_wider(names_from = visit, values_from = cell) |>
+  arrange(match(group, group_order)) |>
+  rename(Comparison = group) |>
+  knitr::kable(caption = "Engraftment rate at each visit: detected / available donor strains")
+
+# --- Table 3: number of patients with a sample at each visit ---
+visit_summary |>
+  filter(group %in% c("FMT recipient, own donor", "Placebo, all donors")) |>
+  mutate(Group = if_else(group == "Placebo, all donors", "Placebo patients", "FMT recipients")) |>
+  select(Group, visit, patients) |>
+  pivot_wider(names_from = visit, values_from = patients) |>
+  arrange(match(Group, c("FMT recipients", "Placebo patients"))) |>
+  knitr::kable(caption = "Number of patients with a sample at each visit")
+```
+
+*Table notes*
+
+The engraftment rate is the number of donor strains detected in the patient's samples divided by the donor strains available for engraftment (not detected in the patient's baseline sample). In the first table, the rate for visits v1 and v2 is compared with the rate over all follow-up visits for the same patients; only patients with a sample at v1 or v2 are included, and the rate over all visits cannot be lower than the rate at v1-v2. In the second table, the rate is calculated separately for each visit, using only patients with a sample at that visit; each cell also shows the numbers behind the percentage. The patients differ between visits, and fewer patients contribute to the later visits (third table). Because the same strain can be detected at several visits, the rates at the individual visits cannot be added. For wrong donors and placebo patients, the rate is the background level without a real donor-recipient relationship. FMT recipients are the same patients in the first two rows of the second table, and the number of patients is therefore shown once. The time from FMT to each visit is not taken into account.
+
+**Summary of the rate by visit**
+
+Among the `r early_text$patients` FMT recipients with a sample at v1 or v2, `r early_text$early_pct`% of the available donor strains were detected at v1-v2 and `r early_text$any_pct`% at any visit, so `r early_text$share_early`% of the donor strains detected at any visit had already been detected at v1-v2. The engraftment rate with the correct donor was similar at v1 to v4 (5.1-6.0% of the available donor strains at each visit) and lower at v5 (3.5%, nine recipients). Each single visit captured about half of the 10.2% of available donor strains that were detected at any visit, so a donor strain is not necessarily detected at every visit. With wrong donors the rate was at most 0.09% and in placebo patients at most 0.02% at any visit, and all of these detections were caused by the three strains described in the negative controls (437_1, 391_1 and 1023_1). The correct donor therefore had a much higher rate than the controls at all visits. The number of patients differs between visits, and the difference at v5 may reflect which patients have a sample at that visit.
+
+## Updated overview of potential engraftment
+The overview is updated with the number of candidates also found in the background, and with the number of baseline strains, which shows how reliable the baseline comparison is. 
+```{r}
+min_visits_persistent <- 2 # same threshold as in run_engraftment()
+
+# Post-FMT samples available per recipient (from the visit overview)
+post_fmt_samples <- eng$visit_overview |>
+  group_by(Donor, patient) |>
+  summarise(
+    n_post_fmt_samples = sum(sample_in_instrain & visit != "b"),
+    .groups = "drop"
+  )
+
+# Highest number of post-FMT visits at which a single candidate was detected
+max_persistence <- eng$candidates |>
+  filter(engraftment_candidate) |>
+  group_by(Donor, patient) |>
+  summarise(max_post_fmt_visits = max(n_post_fmt_visits), .groups = "drop")
+
+# Candidates also found in placebo patients or in other patients' baseline samples
+background_per_patient <- candidate_background |>
+  left_join(
+    eng$candidates |> select(patient, genome, cluster, n_post_fmt_visits),
+    by = c("patient", "genome", "cluster")
+  ) |>
+  mutate(in_background = n_placebo_any > 0 | n_baseline_patients > 0) |>
+  group_by(patient) |>
+  summarise(
+    n_in_background = sum(in_background),
+    n_strict = sum(strict_candidate),
+    n_strict_persistent = sum(strict_candidate & n_post_fmt_visits >= min_visits_persistent),
+    .groups = "drop"
+  )
+
+engraftment_updated <- eng$patient_summary |>
+  left_join(post_fmt_samples, by = c("Donor", "patient")) |>
+  left_join(max_persistence, by = c("Donor", "patient")) |>
+  left_join(background_per_patient, by = "patient") |>
+  left_join(baseline_counts, by = "patient") |>
+  mutate(
+    across(
+      c(max_post_fmt_visits, n_in_background, n_strict, n_strict_persistent),
+      \(x) replace_na(x, 0L)
+    ),
+    # Without a baseline sample, candidates cannot be checked against the background
+    n_strict = if_else(has_baseline, n_strict, n_candidates),
+    n_strict_persistent = if_else(has_baseline, n_strict_persistent, n_persistent),
+    Evidence = case_when(
+      !donor_in_instrain ~ "Donor sample not in InStrain",
+      visits_in_instrain == "none" ~ "No faecal samples in InStrain",
+      n_post_fmt_samples == 0 ~ "No post-FMT samples in InStrain",
+      n_shared_combinations == 0 ~ "No shared combinations",
+      n_candidates == 0 ~ "Shared combinations only at baseline",
+      n_strict == 0 ~ "Candidates only found in placebo or other baselines",
+      n_strict_persistent > 0 ~ "Candidates at multiple post-FMT visits",
+      TRUE ~ "Candidates at a single post-FMT visit"
+    ),
+    Evidence = if_else(!has_baseline & n_candidates > 0,
+      paste0(Evidence, " (no baseline sample)"), Evidence
+    )
+  ) |>
+  transmute(
+    Donor = paste("Donor", as.numeric(str_extract(Donor, "\\d+$"))),
+    Patient = str_remove(patient, "^Pt"),
+    `Baseline sample` = if_else(has_baseline, "yes", "no"),
+    `Strains in baseline` = if_else(has_baseline, as.character(n_baseline_strains), "–"),
+    `Post-FMT samples` = n_post_fmt_samples,
+    `Shared combinations` = n_shared_combinations,
+    `Candidates (not at baseline)` = n_candidates,
+    `Also in placebo or other baselines` = n_in_background,
+    `Max post-FMT visits for one candidate` = max_post_fmt_visits,
+    `Preliminary evidence` = Evidence
+  )
+
+knitr::kable(
+  engraftment_updated,
+  caption = "Potential donor-derived engraftment in FMT recipients"
+)
+```
+
+*Table notes*
+
+Columns are as in the first overview table, with two additions. **Strains in baseline:** number of strains detected in the patient's baseline sample; when this number is low, absence of a strain at baseline is weak evidence that it was acquired after FMT, because it may simply not have been detected. **Also in placebo or other baselines:** number of candidates also detected in placebo patients at any visit or in baseline samples from other patients; such strains are part of the background population and are not counted in the preliminary evidence. Patients without a baseline sample cannot be checked, because candidates cannot be defined without it.
+
+```{r}
+evidence_change <- inner_join(
+  engraftment_initial |> select(Patient, initial = `Preliminary evidence`),
+  engraftment_updated |> select(Patient, updated = `Preliminary evidence`),
+  by = "Patient"
+) |>
+  summarise(n_changed = sum(initial != updated))
+```
+
+The background filter changed the evidence category of `r evidence_change$n_changed` recipients.
+
+```{r}
+engraftment_updated |>
+  count(`Preliminary evidence`, name = "Number of patients", sort = TRUE) |>
+  knitr::kable(caption = "Number of FMT recipients per evidence category")
+```
+
+::: {.callout-note}
+## Sub-conclusion
+The donor-derived signal is specific to the donor. None of the 80 candidate strains was found in placebo patients or in other patients' baseline samples, and no strain was found in more than one donor. With the correct donor, candidates were found in 14 of 17 recipients (82%), compared with 5% of wrong-donor pairs and 1% of placebo pairs. Five of the nine control matches were widespread background strains, which the background filter removes; the exception is strain 437_1, found at a single visit in four recipients of three other donors and in donor 3, but not in donor 3's own recipient, for which the explanation is unknown. The pooled engraftment rate was 10.2% with the correct donor, compared with 0.1% with wrong donors and 0.03% in placebo patients, and for all 14 recipients with candidates the own donor had the highest rate of the nine donors. The rate with the correct donor was 5-6% of the available donor strains at each of v1-v4 (3.5% at v5, nine recipients), compared with at most 0.09% at any visit with wrong donors and in placebo patients. Together, the results support donor-specific transfer of strains in 14 of 17 assessable recipients, with persistence at two or more visits in six. For recipients with very few baseline strains (3100-5, -28, -7 and -35), the absence of a strain at baseline is weak evidence of acquisition, but the specificity for the donor does not depend on it.
+:::
+
+# Strain-level similarity of the candidate strains
+
+The candidates were identified by strain clustering, which groups samples that carry the same strain of a genome. To examine how similar the donor and recipient strains are, and how much data each comparison rests on, the pairwise comparisons from InStrain (genome-wide compare) are used. Two similarity measures are reported. Consensus ANI (conANI) counts a difference whenever the most common base at a position differs between the two samples (dominant alleles). Population ANI (popANI) counts a difference only when the two samples share no allele at the position, so a minor strain in one sample is tolerated; popANI is therefore never lower than conANI. A similarity is only informative when many positions are compared, so the number of compared bases (compared_bases_count) and the share of the genome that was compared (percent_compared) are reported with every comparison.
+
+## Description of the comparison file
+```{r}
+#| label: compare-file-overview
+
+compare_faeces <- final_comparison_genomeWide_compare_faeces
+
+sample_type <- \(x) case_when(
+  str_detect(x, "^ChiFT_donor_") ~ "Donor",
+  str_detect(x, "^Pt3100-") ~ "Patient",
+  str_detect(x, "^PosKontrol") ~ "Positive control",
+  TRUE ~ "Other"
+)
+
+# Link between the comparison file and the strain data
+strain_genomes <- final_comparison_strain_clusters_faeces |> distinct(genome)
+compare_genomes <- compare_faeces |> distinct(genome)
+no_compare <- anti_join(strain_genomes, compare_genomes, by = "genome")
+samples_per_genome <- final_comparison_strain_clusters_faeces |>
+  group_by(genome) |>
+  summarise(n_samples = n_distinct(sample), .groups = "drop")
+
+stopifnot(
+  "Genomes in the comparison file must be present in the strain data" =
+    nrow(anti_join(compare_genomes, strain_genomes, by = "genome")) == 0,
+  "Genomes without a comparison must be detected in one sample only" =
+    all(samples_per_genome$n_samples[samples_per_genome$genome %in% no_compare$genome] == 1)
+)
+
+# Numbers for the text
+compare_summary <- list(
+  n_pairs = format(nrow(compare_faeces), big.mark = ","),
+  n_genomes = format(nrow(compare_genomes), big.mark = ","),
+  n_strain_genomes = format(nrow(strain_genomes), big.mark = ","),
+  n_no_compare = nrow(no_compare),
+  pct_ge_30 = round(100 * mean(compare_faeces$percent_compared >= 0.30)),
+  pct_ge_50 = round(100 * mean(compare_faeces$percent_compared >= 0.50)),
+  n_below_10pct = sum(compare_faeces$percent_compared < 0.10),
+  n_below_100k = sum(compare_faeces$compared_bases_count < 100000)
+)
+
+# Table 1: which sample types are compared
+compare_faeces |>
+  mutate(
+    type1 = sample_type(name1), type2 = sample_type(name2),
+    `Sample types compared` = paste(pmin(type1, type2), pmax(type1, type2), sep = " vs ")
+  ) |>
+  count(`Sample types compared`, name = "Genome comparisons", sort = TRUE) |>
+  mutate(`Share (%)` = round(100 * `Genome comparisons` / sum(`Genome comparisons`), 1)) |>
+  knitr::kable(
+    format.args = list(big.mark = ","),
+    caption = "Pairwise genome comparisons by the types of the two samples")
+
+# Table 2: how much of the genome is compared
+describe <- \(x, scale = 1) {
+  tibble(
+    Minimum = min(x), `25th percentile` = quantile(x, 0.25, names = FALSE),
+    Median = median(x), `75th percentile` = quantile(x, 0.75, names = FALSE),
+    Maximum = max(x)
+  ) |>
+    mutate(across(everything(), \(v) format(round(v * scale), big.mark = ",", trim = TRUE)))
+}
+
+bind_rows(
+  `Genome compared (%)` = describe(compare_faeces$percent_compared, 100),
+  `Compared bases` = describe(compare_faeces$compared_bases_count),
+  `Coverage overlap (%)` = describe(compare_faeces$coverage_overlap, 100),
+  .id = "Measure"
+) |>
+  knitr::kable(caption = "Amount of genome compared in the pairwise comparisons")
+```
+
+*Table notes* 
+Each row is one genome compared between two samples, using reads mapped to the same reference genome, so the number of comparisons reflects how many genomes were detected with sufficient coverage in both samples, and not the number of sample pairs. Compared bases is the number of positions with sufficient coverage in both samples, and genome compared is the share of the genome these positions represent. The two measures complement each other: the number of compared bases determines how small a difference can be detected (one difference among 1,000,000 positions lowers the ANI by 0.0001%), while the share of the genome shows how representative the comparison is. The comparisons include pairs from the same patient and from different patients, and the donor-patient pairs include patients who did not receive that donor.
+
+**Summary of the description of the genome_wide_compare dataset**
+
+The file contains `r compare_summary$n_pairs` genome comparisons of `r compare_summary$n_genomes` genomes. `r compare_summary$n_no_compare` of the `r compare_summary$n_strain_genomes` genomes in the strain data have no comparison because they were detected in only one sample, and such genomes cannot be donor-recipient candidates. At least 30% of the genome was compared in `r compare_summary$pct_ge_30`% of the comparisons and at least half in `r compare_summary$pct_ge_50`%, but a small number of comparisons rest on little data (`r compare_summary$n_below_10pct` with less than 10% of the genome compared and `r compare_summary$n_below_100k` with fewer than 100,000 compared bases).
+The amount of compared genome varies widely between comparisons, because it depends on the abundance and coverage of the genome in both samples. It is therefore reported for each comparison and not interpreted for the file as a whole.
+
+## Similarity and amount of compared genome for donor-recipient pairs that carry a candidate
+```{r}
+#| label: candidate-ani
+
+pair_key <- \(a, b) paste(pmin(a, b), pmax(a, b), sep = "|")
+
+
+# Donor sample for each donor (one sample per donor)
+donor_samples <- final_comparison_strain_clusters_faeces |>
+  distinct(sample) |>
+  mutate(donor = str_extract(sample, "^ChiFT_donor_\\d+")) |>
+  filter(!is.na(donor)) |>
+  rename(donor_sample = sample)
+
+# Recipient samples after baseline in which each strain was detected
+recipient_strain_samples <- final_comparison_strain_clusters_faeces |>
+  mutate(
+    patient = str_extract(sample, "^Pt\\d+-\\d+"),
+    visit = str_extract(sample, "(?<=_)(b|v\\d+)(?=_)")
+  ) |>
+  filter(!is.na(patient), visit != "b") |>
+  select(recipient_sample = sample, patient, visit, genome, cluster)
+
+# Pairwise comparisons with a key that does not depend on the order of the two samples
+compare_keyed <- final_comparison_genomeWide_compare_faeces |>
+  mutate(key = pair_key(name1, name2)) |>
+  select(
+    genome, key, popANI, conANI, consensus_SNPs, population_SNPs,
+    compared_bases_count, percent_compared
+  )
+
+# One row per donor sample x recipient sample carrying the same candidate strain
+candidate_ani <- donor_candidates |>
+  distinct(patient, donor, genome, cluster) |>
+  inner_join(donor_samples, by = "donor") |>
+  inner_join(recipient_strain_samples, by = c("patient", "genome", "cluster")) |>
+  mutate(key = pair_key(donor_sample, recipient_sample)) |>
+  left_join(compare_keyed, by = c("genome", "key"))
+
+# Automated checks (the report stops if one fails)
+n_candidate_visits <- eng$candidates |>
+  filter(engraftment_candidate) |>
+  pull(n_post_fmt_visits) |>
+  sum()
+
+stopifnot(
+  "Every candidate pair must have a comparison" =
+    !anyNA(candidate_ani$popANI),
+  "Candidate pairs must be unique" =
+    !anyDuplicated(candidate_ani[c("patient", "recipient_sample", "genome", "cluster")]),
+  "The number of pairs must agree with the number of post-FMT visits per candidate" =
+    nrow(candidate_ani) == n_candidate_visits
+)
+
+stopifnot(
+  "Candidates must not rest on very little data" =
+    all(candidate_ani$percent_compared >= 0.10, candidate_ani$compared_bases_count >= 1e5)
+)
+
+# --- Table 1: similarity and compared genome ---
+describe_row <- \(x, fmt) tibble(
+  Minimum = fmt(min(x)),
+  `25th percentile` = fmt(quantile(x, 0.25, names = FALSE)),
+  Median = fmt(median(x)),
+  `75th percentile` = fmt(quantile(x, 0.75, names = FALSE)),
+  Maximum = fmt(max(x))
+)
+pct4 <- \(v) sprintf("%.4f", 100 * v)
+pct0 <- \(v) sprintf("%.0f", 100 * v)
+num0 <- \(v) format(round(v), big.mark = ",", trim = TRUE)
+
+bind_rows(
+  `popANI (%)` = describe_row(candidate_ani$popANI, pct4),
+  `conANI (%)` = describe_row(candidate_ani$conANI, pct4),
+  `Population SNPs` = describe_row(candidate_ani$population_SNPs, num0),
+  `Consensus SNPs` = describe_row(candidate_ani$consensus_SNPs, num0),
+  `Genome compared (%)` = describe_row(candidate_ani$percent_compared, pct0),
+  `Compared bases` = describe_row(candidate_ani$compared_bases_count, num0),
+  .id = "Measure"
+) |>
+  knitr::kable(caption = paste0(
+    "Similarity and amount of compared genome for donor-recipient sample pairs carrying a candidate strain (n = ",
+    nrow(candidate_ani), " pairs)"
+  ))
+
+# --- Table 2: number of pairs that meet each condition, for orientation ---
+candidate_ani |>
+  summarise(
+    `popANI at least 99.999%` = sum(popANI >= 0.99999),
+    `conANI at least 99.999%` = sum(conANI >= 0.99999),
+    `At least 30% of the genome compared` = sum(percent_compared >= 0.30),
+    `At least 50% of the genome compared` = sum(percent_compared >= 0.50),
+    `At least 1,000,000 bases compared` = sum(compared_bases_count >= 1e6)
+  ) |>
+  pivot_longer(everything(), names_to = "Condition", values_to = "Pairs") |>
+  mutate(`Share of pairs (%)` = round(100 * Pairs / nrow(candidate_ani), 1)) |>
+  knitr::kable(caption = "Number of donor-recipient pairs that meet each condition")
+```
+*Table notes*
+
+Each row is a pair of the donor sample and a post-FMT sample from the recipient that carry the same candidate strain. A candidate that was detected at several visits contributes one pair per visit, so the pairs are not independent. popANI and conANI describe how similar the strain is in the two samples: population SNPs are positions where the samples share no allele, and consensus SNPs are positions where the most common base differs. Compared bases and genome compared show how much data the similarity rests on. The conditions in the second table are shown for orientation; they were not used to select the candidates. Because candidates were identified by strain clustering, a high popANI is expected. conANI is not used for the clustering; its lower values were seen in all types of pairs from the same strain cluster.
+
+**Summary of the similarity for donor-recipient candidate**
+
+The candidates were compared in `r nrow(candidate_ani)` pairs of the donor sample and a post-FMT recipient sample. None of the comparisons with little data were candidates. The popANI was at least 99.999% in `r sum(candidate_ani$popANI >= 0.99999)` pairs (minimum `r sprintf("%.3f", 100 * min(candidate_ani$popANI))`%), and all pairs rested on at least `r format(min(candidate_ani$compared_bases_count), big.mark = ",")` compared bases and `r round(100 * min(candidate_ani$percent_compared))`% of the genome. conANI was lower: it reached 99.999% in only `r sum(candidate_ani$conANI >= 0.99999)` pairs, and the median number of consensus SNPs was `r median(candidate_ani$consensus_SNPs)`, compared with `r median(candidate_ani$population_SNPs)` population SNPs. The same level of consensus SNPs was found in pairs of samples from the same patient that carried the same strain (median 95) and in other pairs of individuals sharing a strain cluster (median 96), so the difference between conANI and popANI is a general feature of samples within a strain cluster and not specific to donor-recipient pairs. Consensus SNPs, where the most common base differs but the samples share an allele, can arise when a sample contains a mixture of closely related strains or within-strain variation, or from mapping artefacts. This was not examined further, and the consensus SNPs are not used to infer the relative abundance of the donor strain in the recipient
+
+## Comparison with reference pairs
+To judge whether the similarity of the donor-recipient pairs is high or low, they are compared with pairs where the relation is known: (1) the same patient at different visits, where the same strain is expected to be present; (2) other pairs of individuals sharing a strain cluster, e.g. two patients who received FMT from the same donor and now share a donor-derived strain; and (3) pairs of different strains, i.e. the same genome in two samples whose strains were placed in different clusters (typically two individuals, each carrying their own strain of the same species), which show how different unrelated strains normally are. The comparison also shows how often different strains look as similar as the candidates.
+```{r}
+#| label: reference-pairs
+
+# Individual (patient or donor) for each sample; positive controls are left out here
+individual_of <- \(x) str_extract(x, "^(Pt\\d+-\\d+|ChiFT_donor_\\d+)")
+qtl <- \(x, p) quantile(x, p, names = FALSE)
+
+sample_cluster <- final_comparison_strain_clusters_faeces |>
+  select(sample, genome, cluster)
+
+stopifnot(
+  "Each sample must have one strain cluster per genome" =
+    !anyDuplicated(sample_cluster[c("sample", "genome")])
+)
+
+candidate_keys <- candidate_ani |>
+  distinct(genome, key) |>
+  mutate(candidate_pair = TRUE)
+
+pair_levels <- c(
+  "Donor-recipient pairs carrying a candidate",
+  "Same patient at different visits, same strain cluster",
+  "Other pairs of individuals sharing a strain cluster",
+  "Positive controls compared with each other",
+  "Same patient at different visits, different strain clusters",
+  "Different individuals, different strain clusters"
+)
+
+reference_pairs <- final_comparison_genomeWide_compare_faeces |>
+  mutate(
+    individual1 = individual_of(name1),
+    individual2 = individual_of(name2),
+    key = pair_key(name1, name2)
+  ) |>
+  filter(!is.na(individual1), !is.na(individual2)) |>
+  left_join(sample_cluster |> rename(name1 = sample, cluster1 = cluster), by = c("name1", "genome")) |>
+  left_join(sample_cluster |> rename(name2 = sample, cluster2 = cluster), by = c("name2", "genome")) |>
+  left_join(candidate_keys, by = c("genome", "key")) |>
+  mutate(
+    candidate_pair = replace_na(candidate_pair, FALSE),
+    same_individual = individual1 == individual2,
+    same_cluster = cluster1 == cluster2,
+    pair_class = case_when(
+      candidate_pair ~ pair_levels[1],
+      same_individual & same_cluster ~ pair_levels[2],
+      !same_individual & same_cluster ~ pair_levels[3],
+      same_individual & !same_cluster ~ pair_levels[5],
+      !same_individual & !same_cluster ~ pair_levels[6]
+    )
+  )
+
+stopifnot(
+  "All pairs must have a strain cluster for both samples" =
+    !anyNA(reference_pairs$cluster1) && !anyNA(reference_pairs$cluster2),
+  "All pairs must be classified" = !anyNA(reference_pairs$pair_class)
+)
+
+# Positive controls compared with each other (reference for technical variation)
+positive_control_pairs <- final_comparison_genomeWide_compare_faeces |>
+  filter(str_detect(name1, "^PosKontrol"), str_detect(name2, "^PosKontrol")) |>
+  mutate(pair_class = pair_levels[4])
+
+similarity_pairs <- bind_rows(reference_pairs, positive_control_pairs) |>
+  select(
+    pair_class, popANI, conANI, consensus_SNPs, population_SNPs,
+    compared_bases_count, percent_compared
+  ) |>
+  mutate(
+    pop_snps_per_mb = population_SNPs / compared_bases_count * 1e6,
+    con_snps_per_mb = consensus_SNPs / compared_bases_count * 1e6
+  )
+
+# --- Table 1: similarity by type of pair ---
+similarity_pairs |>
+  group_by(`Type of pair` = pair_class) |>
+  summarise(
+    Pairs = n(),
+    `popANI at least 99.999% (%)` = round(100 * mean(popANI >= 0.99999), 1),
+    `Population SNPs per Mb, median (5th-95th percentile)` =
+      sprintf(
+        "%.1f (%.1f-%.1f)", median(pop_snps_per_mb),
+        qtl(pop_snps_per_mb, 0.05), qtl(pop_snps_per_mb, 0.95)
+      ),
+    `Consensus SNPs per Mb, median (5th-95th percentile)` =
+      sprintf(
+        "%.1f (%.1f-%.1f)", median(con_snps_per_mb),
+        qtl(con_snps_per_mb, 0.05), qtl(con_snps_per_mb, 0.95)
+      ),
+    `Genome compared, median (%)` = round(100 * median(percent_compared)),
+    `Compared bases, median` = format(round(median(compared_bases_count)), big.mark = ","),
+    .groups = "drop"
+  ) |>
+  arrange(match(`Type of pair`, pair_levels)) |>
+  knitr::kable(caption = "Similarity in donor-recipient candidate pairs compared with reference pairs")
+```
+
+*Table notes*
+
+Each row is a comparison of one genome between two samples. Pairs are grouped by whether the two samples come from the same individual and whether they belong to the same strain cluster. Differences are given per million compared bases (Mb), so that comparisons based on different amounts of genome can be compared: population SNPs are positions where the samples share no allele, and consensus SNPs are positions where the most common base differs. Donor-recipient pairs carrying a candidate are pairs of the donor sample and a post-FMT recipient sample that carry a candidate strain. The group of other pairs of individuals sharing a strain cluster is heterogeneous and includes pairs of recipients of the same donor that carry the same donor-derived strain. Same patient with different strain clusters are genomes for which the strain differs between two visits. Because strain clusters group similar samples, a high similarity within a cluster is expected by construction and is not an independent test; the number of SNPs per Mb allows the groups to be compared on a continuous scale. Positive controls compared with each other are included as a reference for technical variation, but not variation between biological samples. The same sample appears in many pairs, so the pairs are not independent, and the groups differ greatly in size.
+
+```{r}
+#| label: reference-pairs-different
+# --- Table 2: how far below the threshold are different strains? ---
+reference_pairs |>
+  filter(pair_class == pair_levels[6]) |>
+  mutate(`popANI range` = cut(
+    popANI,
+    breaks = c(0, 0.99, 0.999, 0.9999, 0.99999, 1),
+    labels = c(
+      "below 99%", "99% to 99.9%", "99.9% to 99.99%",
+      "99.99% to 99.999%", "99.999% or higher"
+    ),
+    right = FALSE, include.lowest = TRUE
+  )) |>
+  count(`popANI range`, .drop = FALSE, name = "Pairs") |>
+  mutate(`Share of pairs (%)` = round(100 * Pairs / sum(Pairs), 2)) |>
+  knitr::kable(caption = "popANI in pairs of different individuals with different strain clusters")
+
+# --- Numbers for the text ---
+is_donor <- \(x) str_detect(x, "^ChiFT_donor_")
+
+different_pairs <- similarity_pairs |> filter(pair_class == pair_levels[6])
+candidate_p95 <- similarity_pairs |>
+  filter(pair_class == pair_levels[1]) |>
+  pull(pop_snps_per_mb) |>
+  qtl(0.95)
+high_popani_pairs <- reference_pairs |>
+  filter(pair_class == pair_levels[6], popANI >= 0.99999)
+
+reference_summary <- list(
+  n_candidate_pairs = sum(similarity_pairs$pair_class == pair_levels[1]),
+  candidate_p95 = candidate_p95,
+  n_different = nrow(different_pairs),
+  n_different_as_similar = sum(different_pairs$pop_snps_per_mb <= candidate_p95),
+  pct_different_as_similar = round(100 * mean(different_pairs$pop_snps_per_mb <= candidate_p95), 2),
+  n_high_popani = nrow(high_popani_pairs),
+  median_genome_high = round(100 * median(high_popani_pairs$percent_compared)),
+  median_bases_high = round(median(high_popani_pairs$compared_bases_count)),
+  n_high_below_1mb = sum(high_popani_pairs$compared_bases_count < 1e6),
+  # Type of sample in the pairs with popANI of at least 99.999%
+  n_high_donor_patient = sum(is_donor(high_popani_pairs$individual1) != is_donor(high_popani_pairs$individual2)),
+  n_high_patient_patient = sum(!is_donor(high_popani_pairs$individual1) & !is_donor(high_popani_pairs$individual2))
+)
+
+stopifnot(
+  "The pairs with high popANI must be donor-patient or patient-patient pairs" =
+    reference_summary$n_high_donor_patient + reference_summary$n_high_patient_patient ==
+    reference_summary$n_high_popani
+)
+```
+
+
+*Table notes*
+
+popANI for pairs of samples from different individuals that carry different strain clusters of the same genome. Pairs at or above 99.999% are not in the same cluster even though they pass the usual similarity threshold, and they are described below.
+
+**Summary of the comparison with reference pairs**
+
+Different strains rarely looked as similar as the candidates: `r reference_summary$n_different_as_similar` of `r format(reference_summary$n_different, big.mark = ",")` pairs of different individuals with different strain clusters (`r reference_summary$pct_different_as_similar`%) had no more population SNPs per Mb than the 95th percentile of the candidates (`r round(reference_summary$candidate_p95, 1)`). `r reference_summary$n_high_popani` of these pairs had a popANI of at least 99.999%. They rested on a median of `r reference_summary$median_genome_high`% of the genome and `r format(reference_summary$median_bases_high, big.mark = ",")` compared bases, and only `r reference_summary$n_high_below_1mb` had fewer than 1,000,000 bases, so the high similarity is, for most of these pairs, not explained by little data. Of the `r reference_summary$n_high_popani` pairs, `r reference_summary$n_high_patient_patient` were between two patients and `r reference_summary$n_high_donor_patient` between a donor and a patient. The pairs between two patients do not affect the engraftment estimate. The donor-patient pairs may represent closely related strains that were placed in different clusters, or strains that are widespread across individuals. If some of them are donor-derived strains, they are not counted as candidates, so the engraftment rate may be underestimated and should be regarded as a minimum. This was not examined further.
+
+## Candidates remaining when requirements are set on similarity and compared genome
+To examine how sensitive the candidates are to the quality of the donor-recipient comparison, requirements on similarity and on the amount of compared genome are added step by step, and the number of remaining candidates is counted. A candidate is kept if at least one of its post-FMT visits meets the requirements, and it counts as persistent if at least two visits do. The requirements are illustrative, and no threshold has been validated.
+
+```{r}
+#| label: candidates-remaining
+
+# Reference level: population SNPs per Mb in pairs from the same patient carrying the same strain
+ref_p95 <- similarity_pairs |>
+  filter(pair_class == pair_levels[2]) |>
+  pull(pop_snps_per_mb) |>
+  qtl(0.95)
+
+candidate_pairs_ani <- candidate_ani |>
+  mutate(pop_snps_per_mb = population_SNPs / compared_bases_count * 1e6)
+
+# Requirements, added step by step (each row includes the requirements above it)
+scenarios <- tibble(
+  Requirement = c(
+    "None (candidates from the strain clustering)",
+    "popANI at least 99.999%",
+    "+ at least 30% of the genome and 500,000 bases compared",
+    "+ at least 50% of the genome and 1,000,000 bases compared",
+    "+ population SNPs per Mb not above the 95th percentile of same-patient reference pairs"
+  ),
+  min_popani = c(0, 0.99999, 0.99999, 0.99999, 0.99999),
+  min_pct = c(0, 0, 0.30, 0.50, 0.50),
+  min_bases = c(0, 0, 5e5, 1e6, 1e6),
+  max_pop_snps_per_mb = c(Inf, Inf, Inf, Inf, ref_p95)
+)
+
+evaluate_scenario <- function(min_popani, min_pct, min_bases, max_pop_snps_per_mb) {
+  passing <- candidate_pairs_ani |>
+    filter(
+      popANI >= min_popani,
+      percent_compared >= min_pct,
+      compared_bases_count >= min_bases,
+      pop_snps_per_mb <= max_pop_snps_per_mb
+    )
+
+  # Number of post-FMT visits that meet the requirements, per recipient-strain pair
+  per_candidate <- passing |>
+    group_by(patient, donor, genome, cluster) |>
+    summarise(n_visits = n_distinct(visit), .groups = "drop")
+
+  tibble(
+    sample_pairs = nrow(passing),
+    candidates = nrow(per_candidate),
+    strains = nrow(distinct(per_candidate, donor, genome, cluster)),
+    recipients = n_distinct(per_candidate$patient),
+    recipients_persistent = n_distinct(per_candidate$patient[per_candidate$n_visits >= 2])
+  )
+}
+
+scenario_results <- scenarios |>
+  mutate(res = pmap(select(scenarios, -Requirement), evaluate_scenario)) |>
+  unnest(res)
+
+# Automated checks: the first row must reproduce the candidates found earlier,
+# and the requirements are cumulative, so the numbers cannot increase
+stopifnot(
+  "Pairs without requirements must agree with the candidate pairs" =
+    scenario_results$sample_pairs[1] == nrow(candidate_ani),
+  "Recipient-strain pairs without requirements must agree with the candidates" =
+    scenario_results$candidates[1] == nrow(donor_candidates),
+  "Strains without requirements must agree with the distinct candidates" =
+    scenario_results$strains[1] == validation$n_candidates,
+  "Recipients without requirements must agree with the candidates" =
+    scenario_results$recipients[1] == n_distinct(donor_candidates$patient),
+  "Persistent recipients without requirements must agree with the main analysis" =
+    scenario_results$recipients_persistent[1] == control_summary$own_persistent,
+  "The numbers cannot increase when requirements are added" =
+    all(diff(scenario_results$sample_pairs) <= 0) &&
+      all(diff(scenario_results$candidates) <= 0) &&
+      all(diff(scenario_results$strains) <= 0) &&
+      all(diff(scenario_results$recipients) <= 0) &&
+      all(diff(scenario_results$recipients_persistent) <= 0)
+)
+
+scenario_results |>
+  transmute(
+    Requirement,
+    `Donor-recipient sample pairs` =
+      sprintf("%d (%.0f%%)", sample_pairs, 100 * sample_pairs / sample_pairs[1]),
+    `Recipient-strain pairs` =
+      sprintf("%d (%.0f%%)", candidates, 100 * candidates / candidates[1]),
+    `Distinct strains` =
+      sprintf("%d (%.0f%%)", strains, 100 * strains / strains[1]),
+    `Recipients with a candidate` =
+      sprintf("%d of %d", recipients, recipients[1]),
+    `Recipients with a candidate at two or more visits` =
+      sprintf("%d of %d", recipients_persistent, recipients_persistent[1])
+  ) |>
+  knitr::kable(caption = "Candidates remaining when requirements on similarity and compared genome are added")
+```
+
+*Table notes*
+
+The requirements are added step by step, and each row includes the requirements above it. The percentages are the share of the first row. A donor-recipient sample pair is a pair of the donor sample and one post-FMT sample from the recipient that carry the same candidate strain. A recipient-strain pair is kept if at least one of its visits meets the requirements, and a recipient is counted as having a candidate at two or more visits if at least two visits of the same strain meet them. The last requirement uses the 95th percentile of population SNPs per million compared bases (`r round(ref_p95, 1)`) in pairs of samples from the same patient carrying the same strain, as a measure of how similar a stable strain is within one person. The requirements were chosen after the compared genome of the candidate pairs had been described, and no threshold has been validated. 
+
+```{r}
+#| label: below-threshold-pairs
+
+below_threshold <- candidate_ani |>
+  group_by(patient, genome, cluster) |>
+  mutate(
+    visits_with_comparison = n(),
+    visits_at_threshold = sum(popANI >= 0.99999)
+  ) |>
+  ungroup() |>
+  filter(popANI < 0.99999) |>
+  transmute(
+    Donor = as.integer(str_extract(donor, "\\d+$")),
+    Recipient = patient,
+    Visit = visit,
+    Cluster = cluster,
+    `popANI (%)` = sprintf("%.4f", 100 * popANI),
+    `Population SNPs` = population_SNPs,
+    `Compared bases` = format(compared_bases_count, big.mark = ","),
+    `Population SNPs per Mb` = sprintf("%.1f", population_SNPs / compared_bases_count * 1e6),
+    `Genome compared (%)` = round(100 * percent_compared),
+    `Visits with the strain` = visits_with_comparison,
+    `Visits at threshold` = visits_at_threshold
+  ) |>
+  arrange(`popANI (%)`)
+
+below_threshold |>
+  knitr::kable(caption = "Donor-recipient sample pairs with a popANI below 99.999%")
+```
+*Notes*
+
+The table shows the sample pairs that carry a candidate and have a popANI below 99.999%. Population SNPs per Mb is the number of positions where the two samples share no allele per million compared bases, and a popANI of 99.999% corresponds to 10 per Mb. A strain can have several visits, and the last two columns show how many of them were compared and how many reached the threshold.
+
+**Summary of candidates remaining after additional requirements**
+
+All `r scenario_results$recipients[1]` recipients with a candidate and all `r scenario_results$recipients_persistent[1]` recipients with a candidate at two or more visits remained when all requirements had been added. The number of strains was more sensitive: `r scenario_results$strains[3]` of `r scenario_results$strains[1]` strains remained after the requirements on popANI and on at least 30% of the genome and 500,000 bases, `r scenario_results$strains[4]` after the requirement of at least 50% of the genome and 1,000,000 bases, and `r scenario_results$strains[5]` after the last requirement. The largest loss came with the requirement on the amount of compared genome, which probably reflects low abundance or coverage of the strain in one of the samples and not a different strain. The requirement on population SNPs per Mb removed `r scenario_results$sample_pairs[4] - scenario_results$sample_pairs[5]` of `r scenario_results$sample_pairs[4]` sample pairs (`r round(100 * (scenario_results$sample_pairs[4] - scenario_results$sample_pairs[5]) / scenario_results$sample_pairs[4])`%), close to the 5% expected if the donor-recipient pairs were as similar as pairs from the same patient. `r scenario_results$sample_pairs[1] - scenario_results$sample_pairs[2]` sample pairs had a popANI just below 99.999% (lowest `r sprintf("%.3f", 100 * min(candidate_ani$popANI))`%), and only `r scenario_results$candidates[1] - scenario_results$candidates[2]` recipient-strain pair had no visit above the threshold. This is consistent with the clustering applying the threshold to groups of samples and not to every single pair.
+
+::: {.callout-note}
+## Sub-conclusion
+The candidates were compared in 163 pairs of the donor sample and a post-FMT recipient sample. In 160 pairs (98%) popANI was at least 99.999%, and the other three were just below (lowest 99.998%), consistent with the clustering not applying the threshold to every single pair. All pairs rested on at least 642,000 compared bases and 27% of the genome. The candidate pairs were as similar as pairs of samples from the same patient that carried the same strain (median population SNPs per million compared bases 1.4 versus 0.9, consensus SNPs 55 versus 43), and clearly more similar than pairs of different individuals carrying different strains of the same genome (3,463 and 4,986 per million bases), of which only 0.2% (126 of 68,799 pairs) were as similar as 95% of the candidate pairs. conANI was lower than popANI in all types of pairs from the same cluster, so this is not specific to donor-recipient pairs. When requirements on similarity and compared genome were added step by step, all 14 recipients with a candidate and all six with candidates at two or more visits remained, whereas the number of strains fell from 80 to 62 with the strictest requirements. Because popANI is part of the clustering that defined the candidates and the similarity is not an independent test of the candidates.
+:::
+
+# Taxonomy of the genomes and donor strains
+The genomes in the strain data are described by their taxonomy, and the taxonomy is then used to describe which bacterial groups the transferred donor strains belong to. The taxonomy is assigned to the genome and not to the strain, so all strain clusters of a genome share the same classification.
+## Genome taxonomy
+To describe which bacteria the genomes in the strain data represent, each genome was assigned a taxonomy from the genome-to-taxonomy file. 
+```{r}
+#| label: taxonomy
+ranks <- c("domain", "phylum", "class", "order", "family", "genus", "species")
+
+taxonomy_clean <- genome_to_tax |>
+  separate_wider_delim(
+    taxonomy,
+    delim = ";",
+    names = ranks,
+    too_few = "align_start" # shorter strings get NA in the deeper columns
+  ) |>
+  mutate(
+    lowest_rank = case_when(
+      !is.na(species) ~ "species",
+      !is.na(genus) ~ "genus",
+      !is.na(family) ~ "family",
+      !is.na(order) ~ "order",
+      !is.na(class) ~ "class",
+      !is.na(phylum) ~ "phylum",
+      TRUE ~ "domain"
+    ),
+    lowest_taxon = coalesce(species, genus, family, order, class, phylum, domain)
+  )
+
+# Genomes in the strain data and their taxonomy
+strain_genomes <- final_comparison_strain_clusters_faeces |> distinct(genome)
+
+stopifnot(
+  "Genome names must be unique in the taxonomy file" =
+    !anyDuplicated(taxonomy_clean$genome),
+  "All genomes in the strain data must have a taxonomy" =
+    nrow(anti_join(strain_genomes, taxonomy_clean, by = "genome")) == 0
+)
+
+strain_taxonomy <- strain_genomes |> left_join(taxonomy_clean, by = "genome")
+
+# How many of the genomes and candidate strains are classified at each rank?
+cand_strains <- eng$candidates |>
+  distinct(genome, cluster) |>
+  left_join(taxonomy_clean, by = "genome")
+
+classified_by_rank <- \(df, label) {
+  df |>
+    summarise(across(domain:species, \(x) sum(!is.na(x)))) |>
+    pivot_longer(everything(), names_to = "Rank", values_to = "n") |>
+    mutate(!!label := sprintf("%d (%.0f%%)", n, 100 * n / nrow(df))) |>
+    select(Rank, all_of(label))
+}
+
+left_join(
+  classified_by_rank(strain_taxonomy, paste0("All genomes (n = ", nrow(strain_taxonomy), ")")),
+  classified_by_rank(cand_strains, paste0("Candidate strains (n = ", nrow(cand_strains), ")")),
+  by = "Rank"
+) |>
+  mutate(Rank = str_to_sentence(Rank)) |>
+  knitr::kable(caption = "Taxonomic classification of the genomes in the strain data and of the candidate strains")
+
+# Which phyla do the genomes belong to?
+strain_taxonomy |>
+  mutate(phylum = coalesce(phylum, "Unclassified")) |>
+  count(phylum, sort = TRUE) |>
+  mutate(`Share of genomes (%)` = round(100 * n / sum(n), 1)) |>
+  rename(Phylum = phylum, Genomes = n) |>
+  knitr::kable(caption = "Phylum of the genomes in the strain data")
+```
+*Table notes*
+
+Only the genomes present in the strain data are shown; the taxonomy file contains additional genomes. Genomes that are not classified at a rank are counted as unclassified at that rank. The genome-to-taxonomy file contains genomes assembled from faecal samples, saliva samples and controls, and the sample type in the genome name refers to the sample the genome was assembled from, not to where it is detected. The candidate strains are the distinct strain clusters (genome and cluster number) detected in a recipient after FMT, but not at baseline. They are classified as well as the genomes in general, so the comparison of bacterial groups is limited to phylum and family level.
+
+## Bacteria engrafted from donor to recipient
+To describe which bacterial groups the donor-derived strains belong to, each donor strain is classified by the taxonomy of its genome. A donor strain is called transferred if it was detected in at least one of the donor's recipients after FMT (a donor-derived strain). The share of transferred strains is compared between phyla and families, to see whether some groups are over- or under-represented among the transferred strains. The comparison is descriptive and does not account for differences in abundance or detectability between groups.
+
+```{r}
+#| label: taxonomy-of-transferred-strains
+
+# All donor strains with taxonomy, flagged if donor-derived in at least one recipient
+donor_strain_taxonomy <- donor_strains |>
+  select(donor, genome, cluster) |>
+  left_join(
+    donor_candidates |> distinct(donor, genome, cluster) |> mutate(transferred = TRUE),
+    by = c("donor", "genome", "cluster")
+  ) |>
+  mutate(transferred = replace_na(transferred, FALSE)) |>
+  left_join(
+    taxonomy_clean |> select(genome, phylum, class, order, family, genus, species),
+    by = "genome"
+  )
+
+stopifnot(
+  "Transferred strains must agree with the distinct donor-derived candidates" =
+    sum(donor_strain_taxonomy$transferred) ==
+      nrow(distinct(donor_candidates, donor, genome, cluster))
+)
+
+# --- Table 1: how well are the strains classified? ---
+donor_strain_taxonomy |>
+  mutate(Group = if_else(transferred, "Transferred", "Not detected in recipients")) |>
+  group_by(Group) |>
+  summarise(
+    `Donor strains` = n(),
+    across(
+      c(phylum, family, genus, species),
+      \(x) round(100 * mean(!is.na(x)))
+    ),
+    .groups = "drop"
+  ) |>
+  rename(
+    `Phylum (%)` = phylum, `Family (%)` = family,
+    `Genus (%)` = genus, `Species (%)` = species
+  ) |>
+  knitr::kable(caption = "Share of donor strains with a taxonomic classification at each rank")
+
+# --- Table 2: phylum ---
+donor_strain_taxonomy |>
+  mutate(Phylum = coalesce(phylum, "Unclassified phylum")) |>
+  group_by(Phylum) |>
+  summarise(n_donor = n(), n_transferred = sum(transferred), .groups = "drop") |>
+  mutate(
+    share_donor = 100 * n_donor / sum(n_donor),
+    share_transferred = 100 * n_transferred / sum(n_transferred),
+    pct_transferred = 100 * n_transferred / n_donor
+  ) |>
+  arrange(desc(n_donor)) |>
+  transmute(
+    Phylum,
+    `Donor strains` = n_donor,
+    `Share of donor strains (%)` = round(share_donor, 1),
+    `Transferred strains` = n_transferred,
+    `Share of transferred strains (%)` = round(share_transferred, 1),
+    `Donor strains transferred (%)` = round(pct_transferred, 1)
+  ) |>
+  knitr::kable(caption = "Phylum of the donor strains and of the transferred strains")
+
+# --- Table 3: the ten families with most transferred strains ---
+donor_strain_taxonomy |>
+  mutate(
+    Family = coalesce(family, "Unclassified family"),
+    Phylum = coalesce(phylum, "Unclassified phylum")
+  ) |>
+  group_by(Phylum, Family) |>
+  summarise(n_donor = n(), n_transferred = sum(transferred), .groups = "drop") |>
+  arrange(desc(n_transferred), desc(n_donor)) |>
+  head(10) |>
+  transmute(
+    Phylum, Family,
+    `Donor strains` = n_donor,
+    `Transferred strains` = n_transferred,
+    `Donor strains transferred (%)` = round(100 * n_transferred / n_donor, 1)
+  ) |>
+  knitr::kable(caption = "Families with the largest number of transferred strains")
+```
+
+*Table notes*
+Bacillota = Firmicutes, Actinomycetota = Actinobacteria, Bacteroidota = Bacteroidetes, Pseudomonadota = Proteobacteria.
+
+
+
+```{r, include=FALSE}
+# Robustness check: is the difference between the phyla driven by a single donor?
+# Each donor is excluded in turn, and the share of the remaining donor strains that were transferred is recalculated for the three largest phyla. Result (current data): the order was the same with every donor excluded (Actinomycetota > Bacteroidota > Bacillota), so the pattern does not depend on one donor. The Bacteroidota share depends most on donor 2 (30% with all donors, 19% without donor 2). Donors 1, 2 and 4 contribute 59 of the 80 transferred strains.
+phyla_main <- c("Bacillota", "Bacteroidota", "Actinomycetota")
+
+leave_one_out <- map(unique(donor_strain_taxonomy$donor), \(d) {
+  donor_strain_taxonomy |>
+    filter(donor != d, phylum %in% phyla_main) |>
+    group_by(phylum) |>
+    summarise(pct = round(100 * mean(transferred), 1), .groups = "drop") |>
+    mutate(excluded_donor = d)
+}) |>
+  list_rbind()
+
+leave_one_out |>
+  pivot_wider(names_from = phylum, values_from = pct) |>
+  left_join(
+    donor_strain_taxonomy |>
+      group_by(excluded_donor = donor) |>
+      summarise(`Transferred strains from this donor` = sum(transferred), .groups = "drop"),
+    by = "excluded_donor"
+  ) |>
+  mutate(`Excluded donor` = paste("Donor", as.numeric(str_extract(excluded_donor, "\\d+$")))) |>
+  arrange(as.numeric(str_extract(`Excluded donor`, "\\d+$"))) |>
+  select(`Excluded donor`, `Transferred strains from this donor`, all_of(phyla_main)) |>
+  knitr::kable(caption = "Share of donor strains transferred (%) when each donor is excluded in turn")
+
+# *Table notes* (if the table is inserted at some point)
+
+# Each row shows the percentage of the donor strains in each phylum that were transferred to at least one recipient when the donor in the first column is left out. The three phyla keep the same order in all rows. Across the nine rows, the percentages were 8.7-13.2% for Bacillota, 19.0-33.3% for Bacteroidota and 37.0-53.6% for Actinomycetota, compared with 11.6%, 30.0% and 48.5% with all donors. Excluding donor 2 has the largest effect on the Bacteroidota share.
+```
+
+::: {.callout-note}
+## Sub-conclusion
+Of the 465 donor strains, 80 (17%) were detected in at least one recipient. The transferred strains were classified as deeply as the other donor strains (phylum 90% versus 92%, family 69% versus 62%), so the groups can be compared at phylum and family level, but not at genus or species level (19-30% classified). Bacillota made up 72% of the donor strains but only 49% of the transferred strains (12% of Bacillota strains were transferred), whereas Actinomycetota made up 7% of the donor strains and 20% of the transferred strains (49% transferred) and Bacteroidota 11% and 19% (30% transferred). At family level, the highest proportions were found in Coriobacteriaceae (5 of 6), Bifidobacteriaceae (10 of 26), Rikenellaceae (5 of 14) and Bacteroidaceae (9 of 30), whereas the large Bacillota families Lachnospiraceae (13 of 110) and Oscillospiraceae (9 of 88) had lower proportions (10-12%). The pattern may reflect differences in abundance and detectability rather than in the ability to engraft, because many Bacillota strains are diverse and may be present at low abundance, and 39 strains could not be classified at phylum level and 126 Bacillota strains not at family level. The same order of the three phyla was found when each donor was excluded in turn, although the share of transferred Bacteroidota strains depended on donor 2 (30% with all donors, 19% without donor 2). Three of the nine donors (1, 2 and 4) contributed 59 of the 80 transferred strains, and the numbers are small.
+:::
+
+# Limitations and next steps
+
+## Limitations
+
+- A strain that is not detected may be below the detection limit, so strains classified as new or absent from the comparison groups may still be present at low abundance.
+- Each donor is represented by one sample. Donor strains missed in that sample are classified as other new, so the number of donor-derived strains is conservative.
+- Missing follow-up visits limit the assessment of persistence, and three of the 20 FMT recipients could not be assessed. The reasons for the missing samples (not collected or not sequenced) have not been investigated.
+- Some recipients have very few baseline strains, which weakens "not detected at baseline" as evidence that a strain was acquired.
+- The placebo group and the negative controls are small, the control pairs are not independent, and one strain (437_1) is found in recipients of other donors without explanation.
+- Because candidates were defined by strain clustering, closely related donor strains that were placed in different clusters are not counted, and the engraftment rate should be regarded as a minimum.
+- Several reference genomes can belong to the same species (in the strain data, 19 of the 72 species are represented by more than one genome, but only 155 of the 832 genomes are classified to species), so a strain that is shared between two samples may be represented under different genomes and not be detected as shared; the number of candidates may therefore be underestimated.
+- The taxonomy was taken from a genome-to-taxonomy file whose method and database version have not been confirmed; only 19% of the genomes are classified to species, so the comparison of bacterial groups is limited to phylum and family level.
+- Strains are defined by the InStrain clustering, and the clustering parameters (similarity threshold and method) have not yet been confirmed. Because popANI is part of the clustering, the similarity of the candidates is not an independent test, and the requirements applied to the candidates are illustrative; no threshold has been validated.
+- The analyses are descriptive, the groups are small, and no statistical testing has been performed.
+
+## Next possible steps
+
+1. Confirm the clustering parameters with the bioinformatician, and confirm how the taxonomy was assigned and at which threshold the reference genomes were dereplicated.
+2. Investigate strain 437_1 with the laboratory (sample handling and sequencing run) and check whether other donors carry it at low abundance.
+3. Repeat the retention analysis without recipients with fewer than ten baseline strains.
+4. Describe the relation between the number of candidates and the loss of the recipient's own strains.
+5. Add statistical testing suited to repeated measures when the final data are available.
+
+```{r}
+#| label: export-candidates
+dir.create(derived_dir, showWarnings = FALSE)
+saveRDS(eng$candidates, file.path(derived_dir, "candidates.rds"))
+saveRDS(visit_level, file.path(derived_dir, "visit_level.rds"))
+```
+
+# Session information
+```{r}
+#| label: session-info
+
+sessionInfo()
+```

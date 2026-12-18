@@ -26,6 +26,16 @@ Things that must be checked, decided or updated before the results are final. Ti
 - [ ] Reference collection for inStrain (information from the bioinformatician, to be written into the methods): only metagenome-assembled genomes (MAGs) with at least 75% completeness were used, dereplicated at 98% identity. The analyses therefore cover only the best MAGs, and strains without a genome in the reference cannot be found. Absence of a strain must not be interpreted as absence from the sample.
 - [ ] The abundance of the donor strains has not been analysed (question 3 in the introduction of the associations report).
 
+## Strain analyses (`03_strain_tracking`)
+
+- [ ] Confirm the clustering parameters (similarity threshold and method) with the bioinformatician.
+- [ ] Confirm how the taxonomy of the genomes was assigned (method and database version).
+- [ ] One strain is found in recipients of other donors without an explanation. Investigate it with the laboratory (sample handling and sequencing run), and check whether other donors carry it at low abundance.
+- [ ] Follow up on faecal samples that are registered in REDCap but not in the InStrain data (see the REDCap comparison in the section on missing samples; they are mainly at the later visits, V4 and V5, and two are baseline samples). Find out with the laboratory whether they were collected but not sequenced, not processed, or excluded in the quality control, and whether they can be added.
+- [ ] Check visits registered in REDCap without a faecal sample (not collected or not registered), in particular at baseline, where a sample is expected.
+- [ ] Add statistical testing suited to repeated measures when the final data are available.
+- [ ] Check the numbers in the limitations that depend on the reference collection (number of species represented by more than one genome, and genomes classified to species) when the final data are available.
+
 ## Numbers typed in the text
 
 Some sentences in the reports contain numbers or patient numbers written by hand and not computed. They must be checked against the final data, or replaced by inline R.
