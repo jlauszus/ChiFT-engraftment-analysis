@@ -9,8 +9,10 @@ library(gtsummary)
 
 # Output of the data cleaner (a separate script, see the README)
 clean_file <- file.path(clinical_dir, "processed", "data_clean.RData")
-stopifnot("data_clean.RData was not found in CHIFT_CLINICAL_DIR/processed (see the README)" =
-            file.exists(clean_file))
+stopifnot(
+  "data_clean.RData was not found in CHIFT_CLINICAL_DIR/processed (see the README)" =
+    file.exists(clean_file)
+)
 load(clean_file)
 
 # The REDCap export behind data_clean.RData (update this when a new export is used)
@@ -85,19 +87,31 @@ yes_no <- \(x, yes, no) factor(
 
 medication <- tibble(
   id = baseline_rows$id,
-  lactulose = drug_flag(baseline_rows,
-                        c("hemed_pv___1", "hemed_b___1"), paste0("hemed_pv___", 1:4)),
-  rifaximin = drug_flag(baseline_rows,
-                        c("hemed_pv___3", "hemed_b___3"), paste0("hemed_pv___", 1:4)),
-  quinolone = drug_flag(baseline_rows,
-                        c("ab_pv___1", "ab_pv___2", "ab_infe_b___2", "bleed_b___5"),
-                        paste0("ab_pv___", 1:4)),
-  antibiotics = drug_flag(baseline_rows,
-                          c(paste0("ab_pv___", 1:3), paste0("ab_infe_b___", 1:10),
-                            "bleed_b___5", "hemed_pv___3", "hemed_b___3"),
-                          paste0("ab_pv___", 1:4)),
-  beta_blocker = drug_flag(baseline_rows,
-                           paste0("beta_pv___", 1:4), paste0("beta_pv___", 1:5))
+  lactulose = drug_flag(
+    baseline_rows,
+    c("hemed_pv___1", "hemed_b___1"), paste0("hemed_pv___", 1:4)
+  ),
+  rifaximin = drug_flag(
+    baseline_rows,
+    c("hemed_pv___3", "hemed_b___3"), paste0("hemed_pv___", 1:4)
+  ),
+  quinolone = drug_flag(
+    baseline_rows,
+    c("ab_pv___1", "ab_pv___2", "ab_infe_b___2", "bleed_b___5"),
+    paste0("ab_pv___", 1:4)
+  ),
+  antibiotics = drug_flag(
+    baseline_rows,
+    c(
+      paste0("ab_pv___", 1:3), paste0("ab_infe_b___", 1:10),
+      "bleed_b___5", "hemed_pv___3", "hemed_b___3"
+    ),
+    paste0("ab_pv___", 1:4)
+  ),
+  beta_blocker = drug_flag(
+    baseline_rows,
+    paste0("beta_pv___", 1:4), paste0("beta_pv___", 1:5)
+  )
 )
 
 clinical_baseline <- baseline_rows |>
@@ -242,8 +256,10 @@ treatment_summary <- fmt_dates |>
 
 treatment_summary |>
   knitr::kable(
-    col.names = c("Arm", "Patients", "One treatment", "Two treatments", "Three treatments",
-                  "Median days from first to third treatment"),
+    col.names = c(
+      "Arm", "Patients", "One treatment", "Two treatments", "Three treatments",
+      "Median days from first to third treatment"
+    ),
     caption = "Number of treatments received"
   )
 ```
@@ -279,8 +295,10 @@ meld_check <- baseline_rows |>
   transmute(
     patient = paste0("Pt", id),
     cleaner = as.numeric(`meld3.0`),
-    own = meld3_calc(as.numeric(bili), as.numeric(inr), as.numeric(crea),
-                     as.numeric(natr), as.numeric(albu), sex == "female"),
+    own = meld3_calc(
+      as.numeric(bili), as.numeric(inr), as.numeric(crea),
+      as.numeric(natr), as.numeric(albu), sex == "female"
+    ),
     difference = own - cleaner
   )
 
@@ -384,8 +402,10 @@ followup <- tibble(
     days_since_fmt3 = as.numeric(visit_date - fmt3_date),
     faecal_days_since_fmt1 = as.numeric(faecal_date - fmt1_date)
   ) |>
-  select(patient, arm, donor, id, visit, visit_date, days_since_fmt1, days_since_fmt3,
-         faecal_date, faecal_days_since_fmt1, everything()) |>
+  select(
+    patient, arm, donor, id, visit, visit_date, days_since_fmt1, days_since_fmt3,
+    faecal_date, faecal_days_since_fmt1, everything()
+  ) |>
   arrange(id, visit)
 
 stopifnot(
@@ -405,9 +425,11 @@ followup |>
     .groups = "drop"
   ) |>
   knitr::kable(
-    col.names = c("Visit", "Patients", "Median days since first treatment", "Range, days",
-                  "Median days since third treatment", "Faecal samples",
-                  "Median days to faecal sample"),
+    col.names = c(
+      "Visit", "Patients", "Median days since first treatment", "Range, days",
+      "Median days since third treatment", "Faecal samples",
+      "Median days to faecal sample"
+    ),
     caption = "Visit timing relative to the first and the third treatment"
   )
 ```
@@ -415,8 +437,10 @@ followup |>
 ```{r}
 #| label: followup-alcohol
 
-stopifnot("The alcohol questions must be in data_clean" =
-            all(c("alko_fwup", "alco_gen_fwup") %in% names(data_clean)))
+stopifnot(
+  "The alcohol questions must be in data_clean" =
+    all(c("alko_fwup", "alco_gen_fwup") %in% names(data_clean))
+)
 
 alcohol_followup <- data_clean |>
   filter(timepoint %in% paste0("v", 1:5), id %in% patients$id) |>
@@ -461,11 +485,15 @@ medication_labels <- c(
 followup |>
   select(visit, all_of(names(medication_labels))) |>
   pivot_longer(-visit, names_to = "medication", values_to = "status") |>
-  mutate(medication = factor(medication, levels = names(medication_labels),
-                             labels = medication_labels)) |>
+  mutate(medication = factor(medication,
+    levels = names(medication_labels),
+    labels = medication_labels
+  )) |>
   group_by(medication, visit) |>
-  summarise(text = paste0(sum(status == "Yes", na.rm = TRUE), "/", sum(!is.na(status))),
-            .groups = "drop") |>
+  summarise(
+    text = paste0(sum(status == "Yes", na.rm = TRUE), "/", sum(!is.na(status))),
+    .groups = "drop"
+  ) |>
   pivot_wider(names_from = visit, values_from = text, names_prefix = "V") |>
   rename(Medication = medication) |>
   knitr::kable(caption = "Patients on each medication at the visit (yes/answered)")
@@ -519,7 +547,10 @@ antibiotic_courses <- pmap(ab_columns, \(drug, start_col, end_col) {
   )
 
 # Rifaximin is long-term treatment and is handled separately from the other antibiotics
-rifaximin_ids <- antibiotic_courses |> filter(drug == "Rifaximin") |> pull(id) |> unique()
+rifaximin_ids <- antibiotic_courses |>
+  filter(drug == "Rifaximin") |>
+  pull(id) |>
+  unique()
 
 antibiotics_before_fmt <- antibiotic_courses |>
   filter(drug != "Rifaximin") |>
@@ -546,13 +577,13 @@ pre_fmt_antibiotics <- patients |>
 stopifnot(
   "Antibiotics are registered without any start or end date" =
     !any(pre_fmt_antibiotics$antibiotics %in% "Yes" & pre_fmt_antibiotics$courses == 0 &
-           !pre_fmt_antibiotics$rifaximin_course),
+      !pre_fmt_antibiotics$rifaximin_course),
   "A course ended more than 7 days before the first FMT" =
     !any(pre_fmt_antibiotics$days_since_last_stop > 7 &
-           !(pre_fmt_antibiotics$ongoing_at_fmt1 %in% TRUE), na.rm = TRUE),
+      !(pre_fmt_antibiotics$ongoing_at_fmt1 %in% TRUE), na.rm = TRUE),
   "The baseline question about antibiotics is not answered for some patients" =
     !any(is.na(pre_fmt_antibiotics$antibiotics) & pre_fmt_antibiotics$courses == 0 &
-           !pre_fmt_antibiotics$rifaximin_course)
+      !pre_fmt_antibiotics$rifaximin_course)
 )
 
 pre_fmt_antibiotics <- pre_fmt_antibiotics |>
@@ -564,8 +595,10 @@ pre_fmt_antibiotics <- pre_fmt_antibiotics |>
         rifaximin_course ~ "Rifaximin only",
         TRUE ~ "None registered"
       ),
-      levels = c("Ongoing at first FMT", "Stopped 0–7 days before", "Rifaximin only",
-                 "None registered")
+      levels = c(
+        "Ongoing at first FMT", "Stopped 0–7 days before", "Rifaximin only",
+        "None registered"
+      )
     )
   )
 
@@ -615,12 +648,16 @@ not_coded <- anti_join(free_text_visits, coded_visits, by = c("id", "visit"))
 no_text <- anti_join(coded_visits, free_text_visits, by = c("id", "visit"))
 
 if (nrow(not_coded) > 0) {
-  stop("Free text about antibiotics is not coded in antibiotics_followup.csv for: ",
-       paste0(not_coded$id, " (V", not_coded$visit, ")", collapse = ", "))
+  stop(
+    "Free text about antibiotics is not coded in antibiotics_followup.csv for: ",
+    paste0(not_coded$id, " (V", not_coded$visit, ")", collapse = ", ")
+  )
 }
 if (nrow(no_text) > 0) {
-  stop("The file has antibiotics for visits without free text in REDCap: ",
-       paste0(no_text$id, " (V", no_text$visit, ")", collapse = ", "))
+  stop(
+    "The file has antibiotics for visits without free text in REDCap: ",
+    paste0(no_text$id, " (V", no_text$visit, ")", collapse = ", ")
+  )
 }
 
 ab_followup <- ab_followup |>
@@ -651,17 +688,22 @@ followup |>
   ) |>
   select(arm, interval, infection_ab, prophylactic_ab, any_antibacterial) |>
   pivot_longer(c(infection_ab, prophylactic_ab, any_antibacterial),
-               names_to = "type", values_to = "status") |>
+    names_to = "type", values_to = "status"
+  ) |>
   mutate(type = factor(
     type,
     levels = c("infection_ab", "prophylactic_ab", "any_antibacterial"),
-    labels = c("Antibiotics for infection since the last visit",
-               "Prophylactic antibiotics at the visit",
-               "Any antibacterial antibiotics (excluding rifaximin)")
+    labels = c(
+      "Antibiotics for infection since the last visit",
+      "Prophylactic antibiotics at the visit",
+      "Any antibacterial antibiotics (excluding rifaximin)"
+    )
   )) |>
   group_by(type, interval, arm) |>
-  summarise(text = paste0(sum(status == "Yes", na.rm = TRUE), "/", sum(!is.na(status))),
-            .groups = "drop") |>
+  summarise(
+    text = paste0(sum(status == "Yes", na.rm = TRUE), "/", sum(!is.na(status))),
+    .groups = "drop"
+  ) |>
   pivot_wider(names_from = arm, values_from = text) |>
   arrange(type, interval) |>
   knitr::kable(caption = "Patients with antibiotics registered at each follow-up visit (yes/answered)")
@@ -745,8 +787,10 @@ first_events <- event_dates |>
   group_by(id, event) |>
   summarise(first_date = min(date), .groups = "drop") |>
   pivot_wider(names_from = event, values_from = first_date, names_expand = TRUE) |>
-  rename(first_decompensation = Decompensation, first_tips = TIPS,
-         first_ltx = `Liver transplantation`, first_hcc = HCC)
+  rename(
+    first_decompensation = Decompensation, first_tips = TIPS,
+    first_ltx = `Liver transplantation`, first_hcc = HCC
+  )
 
 outcomes <- patients |>
   left_join(fmt_dates |> select(id, fmt1_date), by = "id") |>
@@ -771,13 +815,17 @@ outcomes |>
     liver_transplantation = sum(!is.na(first_ltx)),
     hcc = sum(!is.na(first_hcc)),
     median_follow_up_days = median(follow_up_days, na.rm = TRUE),
-    events_before_first_fmt = sum(c(days_to_first_decompensation, days_to_first_tips,
-                                    days_to_first_ltx) < 0, na.rm = TRUE),
+    events_before_first_fmt = sum(c(
+      days_to_first_decompensation, days_to_first_tips,
+      days_to_first_ltx
+    ) < 0, na.rm = TRUE),
     .groups = "drop"
   ) |>
   knitr::kable(
-    col.names = c("Arm", "Patients", "Died", "Decompensation", "TIPS", "Liver transplantation",
-                  "HCC", "Median follow-up, days", "Events before the first treatment"),
+    col.names = c(
+      "Arm", "Patients", "Died", "Decompensation", "TIPS", "Liver transplantation",
+      "HCC", "Median follow-up, days", "Events before the first treatment"
+    ),
     caption = "Patients with an event during follow-up"
   )
 

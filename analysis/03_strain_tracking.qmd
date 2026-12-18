@@ -125,10 +125,14 @@ tibble(
   ),
   Value = c(
     nrow(strains_per_species),
-    sprintf("%.0f (%.0f to %.0f)", median(strains_per_species$n_strains),
-            min(strains_per_species$n_strains), max(strains_per_species$n_strains)),
-    sprintf("%d (%.0f%%)", sum(strains_per_species$n_strains >= 2),
-            100 * mean(strains_per_species$n_strains >= 2))
+    sprintf(
+      "%.0f (%.0f to %.0f)", median(strains_per_species$n_strains),
+      min(strains_per_species$n_strains), max(strains_per_species$n_strains)
+    ),
+    sprintf(
+      "%d (%.0f%%)", sum(strains_per_species$n_strains >= 2),
+      100 * mean(strains_per_species$n_strains >= 2)
+    )
   )
 ) |>
   knitr::kable(caption = "Strains per species across all faecal samples")
@@ -403,12 +407,16 @@ status_levels <- c(
 
 registered <- bind_rows(
   clinical_tidy$baseline |>
-    transmute(patient, visit = "b", visit_registered = TRUE,
-              faecal_registered = !is.na(faecal_date)),
+    transmute(patient,
+      visit = "b", visit_registered = TRUE,
+      faecal_registered = !is.na(faecal_date)
+    ),
   clinical_tidy$followup |>
-    transmute(patient, visit = paste0("v", visit),
-              visit_registered = !is.na(visit_date),
-              faecal_registered = !is.na(faecal_date))
+    transmute(patient,
+      visit = paste0("v", visit),
+      visit_registered = !is.na(visit_date),
+      faecal_registered = !is.na(faecal_date)
+    )
 )
 
 sample_status <- expand_grid(patient = patient_info$patient, visit = c("b", paste0("v", 1:5))) |>
@@ -441,7 +449,7 @@ samples_redcap <- list(
   n_visits = sum(sample_status$visit_registered),
   n_in_instrain = sum(sample_status$status == status_levels[1]),
   n_not_in_instrain = sum(sample_status$status == status_levels[2]),
-  n_no_faecal = sum(sample_status$status == status_levels[3] ),
+  n_no_faecal = sum(sample_status$status == status_levels[3]),
   n_no_visit = sum(sample_status$status == status_levels[4])
 )
 ```
@@ -539,7 +547,7 @@ overview_numbers <- list(
   n_single = sum(with_candidates$n_persistent == 0),
   n_single_few_samples = sum(with_candidates$n_persistent == 0 & with_candidates$n_post_fmt_samples <= 2),
   n_baseline_shared = sum(recipient_overview$assessable &
-                            recipient_overview$n_shared_combinations > recipient_overview$n_candidates)
+    recipient_overview$n_shared_combinations > recipient_overview$n_candidates)
 )
 overview_numbers$n_other_not_assessable <-
   overview_numbers$n_recipients - overview_numbers$n_assessable - overview_numbers$n_no_samples
@@ -747,8 +755,10 @@ retention |>
   arrange(arm, visit) |>
   knitr::kable(
     digits = 0,
-    caption = paste0("Retention of baseline strains by arm and visit, patients with at least ",
-                     min_baseline_strains, " baseline strains")
+    caption = paste0(
+      "Retention of baseline strains by arm and visit, patients with at least ",
+      min_baseline_strains, " baseline strains"
+    )
   )
 ```
 
@@ -916,7 +926,9 @@ by_visit <- function(data, value, ...) {
     map(\(d) d$v)
 }
 
-excluded_per_arm <- patient_sample_status |> filter(status != "Included") |> count(arm)
+excluded_per_arm <- patient_sample_status |>
+  filter(status != "Included") |>
+  count(arm)
 low_baseline <- baseline_overview |> filter(arm == "FMT", n_baseline_strains <= 4)
 
 change_by_visit <- retention |>
@@ -1230,7 +1242,6 @@ validation <- list(
     by = c("genome", "cluster")
   ))
 )
-
 ```
 
 ```{r}
@@ -1919,7 +1930,7 @@ The table gives, for each recipient, the sample availability and the evidence fo
 
 ```{r}
 n_background_only <- sum(engraftment_updated$`Preliminary evidence` ==
-                           "Candidates only found in placebo or other baselines")
+  "Candidates only found in placebo or other baselines")
 ```
 
 `r n_background_only` recipients had candidates that were found only in placebo patients or in other patients' baseline samples.
@@ -1989,7 +2000,8 @@ compare_faeces |>
   mutate(`Share (%)` = round(100 * `Genome comparisons` / sum(`Genome comparisons`), 1)) |>
   knitr::kable(
     format.args = list(big.mark = ","),
-    caption = "Pairwise genome comparisons by the types of the two samples")
+    caption = "Pairwise genome comparisons by the types of the two samples"
+  )
 
 # Table 2: how much of the genome is compared
 describe <- \(x, scale = 1) {
@@ -2274,7 +2286,7 @@ reference_summary <- list(
 stopifnot(
   "The pairs with high popANI must be donor-patient or patient-patient pairs" =
     reference_summary$n_high_donor_patient + reference_summary$n_high_patient_patient ==
-    reference_summary$n_high_popani
+      reference_summary$n_high_popani
 )
 ```
 
@@ -2665,8 +2677,13 @@ family_tab <- donor_strain_taxonomy |>
   summarise(n_donor = n(), n_transferred = sum(transferred), .groups = "drop") |>
   mutate(pct = 100 * n_transferred / n_donor)
 fam_text <- \(d) str_flatten_comma(paste0(d$family, " (", d$n_transferred, " of ", d$n_donor, ")"), last = " and ")
-top_families <- family_tab |> filter(n_donor >= 5) |> arrange(desc(pct), desc(n_donor)) |> head(4)
-large_families <- family_tab |> arrange(desc(n_donor)) |> head(2)
+top_families <- family_tab |>
+  filter(n_donor >= 5) |>
+  arrange(desc(pct), desc(n_donor)) |>
+  head(4)
+large_families <- family_tab |>
+  arrange(desc(n_donor)) |>
+  head(2)
 
 # Leave-one-out: same order of the three phyla when each donor is excluded?
 phylum_order_same <- leave_one_out |>
@@ -2674,7 +2691,9 @@ phylum_order_same <- leave_one_out |>
   summarise(o = paste(phylum[order(-pct)], collapse = ">")) |>
   pull(o) |>
   n_distinct() == 1
-bacteroidota_min <- leave_one_out |> filter(phylum == "Bacteroidota") |> slice_min(pct, n = 1, with_ties = FALSE)
+bacteroidota_min <- leave_one_out |>
+  filter(phylum == "Bacteroidota") |>
+  slice_min(pct, n = 1, with_ties = FALSE)
 
 donor_totals <- donor_strain_taxonomy |>
   group_by(donor) |>

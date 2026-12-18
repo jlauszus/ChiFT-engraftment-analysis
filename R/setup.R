@@ -1,4 +1,3 @@
-
 # Shared setup for the ChiFT engraftment reports (all except the donor report).
 # Use at the top of every report: source(here::here("R/setup.R"))
 

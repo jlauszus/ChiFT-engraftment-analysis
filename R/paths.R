@@ -1,4 +1,3 @@
-
 # Locations of the data, and safety checks. Used at the top of every report.
 #
 # No data are stored in this repository. The data are in two folders outside the repository,
@@ -41,10 +40,13 @@ check_no_data_in_repository <- function() {
   }
 
   # Only possible when the code is a git repository (not for a downloaded zip file)
-  if (!dir.exists(file.path(root, ".git"))) return(invisible())
+  if (!dir.exists(file.path(root, ".git"))) {
+    return(invisible())
+  }
   tracked <- suppressWarnings(
     tryCatch(system2("git", c("-C", shQuote(root), "ls-files"), stdout = TRUE, stderr = FALSE),
-             error = \(e) character())
+      error = \(e) character()
+    )
   )
   data_files <- str_subset(
     tracked,

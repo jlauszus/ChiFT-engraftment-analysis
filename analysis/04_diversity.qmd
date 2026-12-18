@@ -550,7 +550,7 @@ ggplot() +
     data = filter(pcoa_df, sample_group == "Patient"),
     aes(PC1, PC2, colour = arm, shape = arm), size = 2
   ) +
-  facet_wrap(~ visit, labeller = as_labeller(c(b = "Baseline", v1 = "v1", v2 = "v2", v3 = "v3", v4 = "v4", v5 = "v5"))) +
+  facet_wrap(~visit, labeller = as_labeller(c(b = "Baseline", v1 = "v1", v2 = "v2", v3 = "v3", v4 = "v4", v5 = "v5"))) +
   scale_colour_manual(values = arm_colours[c("FMT", "Placebo")], name = NULL) +
   scale_shape_manual(values = arm_shapes[c("FMT", "Placebo")], name = NULL) +
   labs(
@@ -558,7 +558,6 @@ ggplot() +
     y = paste0("PC2 (", pcoa_var[2], "%)")
   ) +
   theme_chift()
-
 ```
 *Figure notes*
 
@@ -610,8 +609,10 @@ donor_ids <- donor_samples$donor_sample
 donor_mat <- bc_mat[donor_ids, donor_ids]
 donor_between <- median(donor_mat[upper.tri(donor_mat)])
 
-dist_txt <- \(x) sprintf("%.2f (%.2f-%.2f)", median(x),
-                         quantile(x, 0.25, names = FALSE), quantile(x, 0.75, names = FALSE))
+dist_txt <- \(x) sprintf(
+  "%.2f (%.2f-%.2f)", median(x),
+  quantile(x, 0.25, names = FALSE), quantile(x, 0.75, names = FALSE)
+)
 
 bind_rows(
   donor_distance |> group_by(Measure = "Distance to own donor", Arm = arm, Visit = visit),
@@ -718,7 +719,8 @@ permanova_time <- map(c("FMT", "Placebo"), \(a) {
   meta <- alpha_div |> filter(sample_group == "Patient", arm == a)
   d <- as.dist(bc_mat[meta$sample_id, meta$sample_id])
   fit <- vegan::adonis2(
-    d ~ visit, data = meta,
+    d ~ visit,
+    data = meta,
     permutations = permute::how(nperm = n_perm, blocks = factor(meta$subject))
   )
   tibble(
@@ -777,12 +779,18 @@ mm_dist <- baseline_distance |>
   )
 
 # Written out one by one, because emmeans needs the model call to be explicit
-fit_shannon <- lme(shannon ~ baseline_shannon + arm * visit, random = ~ 1 | subject,
-                   data = mm_data, na.action = na.exclude)
-fit_richness <- lme(richness ~ baseline_richness + arm * visit, random = ~ 1 | subject,
-                    data = mm_data, na.action = na.exclude)
-fit_distance <- lme(distance ~ arm * visit, random = ~ 1 | subject,
-                    data = mm_dist, na.action = na.exclude)
+fit_shannon <- lme(shannon ~ baseline_shannon + arm * visit,
+  random = ~ 1 | subject,
+  data = mm_data, na.action = na.exclude
+)
+fit_richness <- lme(richness ~ baseline_richness + arm * visit,
+  random = ~ 1 | subject,
+  data = mm_data, na.action = na.exclude
+)
+fit_distance <- lme(distance ~ arm * visit,
+  random = ~ 1 | subject,
+  data = mm_dist, na.action = na.exclude
+)
 
 fmt_p <- \(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
 fmt_est <- \(est, lo, hi, d) {
@@ -792,7 +800,7 @@ fmt_est <- \(est, lo, hi, d) {
 
 # Overall difference between the arms, averaged over visits, and the test of arm x visit
 mm_overall <- \(fit, outcome, d) {
-  res <- summary(pairs(emmeans::emmeans(fit, ~ arm), reverse = TRUE), infer = TRUE)
+  res <- summary(pairs(emmeans::emmeans(fit, ~arm), reverse = TRUE), infer = TRUE)
   tibble(
     Outcome = outcome,
     `FMT minus placebo (95% CI)` = fmt_est(res$estimate, res$lower.CL, res$upper.CL, d),
@@ -804,7 +812,8 @@ mm_overall <- \(fit, outcome, d) {
 # Difference between the arms at each visit
 mm_visit <- \(fit, outcome, d) {
   res <- summary(pairs(emmeans::emmeans(fit, ~ arm | visit), reverse = TRUE, adjust = "none"),
-                 infer = TRUE)
+    infer = TRUE
+  )
   tibble(
     Outcome = outcome, Visit = as.character(res$visit),
     `FMT minus placebo (95% CI)` = fmt_est(res$estimate, res$lower.CL, res$upper.CL, d),
@@ -827,7 +836,9 @@ bind_rows(
 ) |>
   knitr::kable(caption = "Difference between FMT and placebo at each visit")
 
-mm_n <- mm_data |> group_by(arm) |> summarise(patients = n_distinct(subject), samples = n())
+mm_n <- mm_data |>
+  group_by(arm) |>
+  summarise(patients = n_distinct(subject), samples = n())
 ```
 *Table notes*
 
@@ -881,7 +892,8 @@ imap(models, \(fit, name) check_resid(fit, name)) |> list_rbind()
 # Counts often have a variance that grows with the level, which a log
 # transformation fixes. Fit the model on the log scale and compare.
 fit_richness_log <- lme(
-  log(richness) ~ log(baseline_richness) + arm * visit, random = ~ 1 | subject,
+  log(richness) ~ log(baseline_richness) + arm * visit,
+  random = ~ 1 | subject,
   data = mm_data, na.action = na.exclude
 )
 print(plot(fit_richness_log, main = "Richness, log scale"))
@@ -897,12 +909,13 @@ bind_rows(
 # The spread of the residuals falls towards a dissimilarity of 1 (ceiling).
 # Allow the variance to depend on the fitted values and compare.
 fit_distance_var <- lme(
-  distance ~ arm * visit, random = ~ 1 | subject,
+  distance ~ arm * visit,
+  random = ~ 1 | subject,
   weights = varExp(form = ~ fitted(.)),
   data = mm_dist, na.action = na.exclude
 )
 print(plot(fit_distance_var, main = "Distance, variance model"))
-anova(fit_distance, fit_distance_var)   # lower AIC = better fit
+anova(fit_distance, fit_distance_var) # lower AIC = better fit
 
 bind_rows(
   mm_overall(fit_distance, "Dissimilarity to baseline", 2),
@@ -980,7 +993,9 @@ mean_diff <- \(fit, label = NULL, d = 2) {
 }
 
 mm_donor_table <- \(data) {
-  follow_up <- data |> filter(visit != "b") |> mutate(visit = droplevels(visit))
+  follow_up <- data |>
+    filter(visit != "b") |>
+    mutate(visit = droplevels(visit))
   fit_visit <- lme(diff ~ 0 + visit, random = ~ 1 | subject, data = data, na.action = na.exclude)
   fit_all <- lme(diff ~ 1, random = ~ 1 | subject, data = follow_up, na.action = na.exclude)
   bind_rows(mean_diff(fit_visit), mean_diff(fit_all, "Visits 1 to 5"))
@@ -1064,11 +1079,11 @@ stopifnot("Every FMT sample must have a donor value" = !anyNA(fmt_change$donor_s
 
 fit_donor_shannon <- lme(
   shannon ~ baseline_shannon + donor_shannon_01 + visit,
-  random = ~ 1 | donor/subject, data = fmt_change, na.action = na.exclude
+  random = ~ 1 | donor / subject, data = fmt_change, na.action = na.exclude
 )
 fit_donor_richness <- lme(
   richness ~ baseline_richness + donor_richness_50 + visit,
-  random = ~ 1 | donor/subject, data = fmt_change, na.action = na.exclude
+  random = ~ 1 | donor / subject, data = fmt_change, na.action = na.exclude
 )
 
 donor_coef <- \(fit, term, outcome, unit, d) {
@@ -1084,10 +1099,14 @@ donor_coef <- \(fit, term, outcome, unit, d) {
 }
 
 donor_effect_table <- bind_rows(
-  donor_coef(fit_donor_shannon, "donor_shannon_01", "Shannon index of the recipient",
-             "0.1 higher Shannon index in the donor", 2),
-  donor_coef(fit_donor_richness, "donor_richness_50", "Number of SGBs of the recipient",
-             "50 more SGBs in the donor", 0)
+  donor_coef(
+    fit_donor_shannon, "donor_shannon_01", "Shannon index of the recipient",
+    "0.1 higher Shannon index in the donor", 2
+  ),
+  donor_coef(
+    fit_donor_richness, "donor_richness_50", "Number of SGBs of the recipient",
+    "50 more SGBs in the donor", 0
+  )
 )
 
 knitr::kable(donor_effect_table, caption = "Association between the diversity of the donor and the diversity of the recipient after FMT")
@@ -1160,12 +1179,18 @@ analyse_set <- \(data) {
       distance = bc_mat[cbind(sample_id, baseline_id)]
     )
 
-  fit_s <- lme(shannon ~ baseline_shannon + arm * visit, random = ~ 1 | subject,
-               data = follow, na.action = na.exclude)
-  fit_r <- lme(richness ~ baseline_richness + arm * visit, random = ~ 1 | subject,
-               data = follow, na.action = na.exclude)
-  fit_d <- lme(distance ~ arm * visit, random = ~ 1 | subject,
-               data = follow, na.action = na.exclude)
+  fit_s <- lme(shannon ~ baseline_shannon + arm * visit,
+    random = ~ 1 | subject,
+    data = follow, na.action = na.exclude
+  )
+  fit_r <- lme(richness ~ baseline_richness + arm * visit,
+    random = ~ 1 | subject,
+    data = follow, na.action = na.exclude
+  )
+  fit_d <- lme(distance ~ arm * visit,
+    random = ~ 1 | subject,
+    data = follow, na.action = na.exclude
+  )
 
   pick <- \(x) select(x, Outcome, Estimate = `FMT minus placebo (95% CI)`, p)
 
