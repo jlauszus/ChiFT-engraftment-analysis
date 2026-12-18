@@ -1260,6 +1260,7 @@ The results were repeated without the `r nrow(flagged_samples)` samples with a s
 
 - The profiles are MetaPhlAn profiles at SGB level and show which SGBs are present, not which strains.
 - Relative abundances sum to one in each sample, so changes in one SGB change all others, and the diversity measures describe the composition and not the absolute amount of bacteria. Richness depends on the sequencing depth and the detection limit.
+- Relative abundances describe only the classified part of the profile (median `r round(median(sample_info$classified_pct))`%, lowest `r round(min(sample_info$classified_pct))`%).
 - Each donor is represented by one sample, and only patients with a baseline sample are included in the analyses of change.
 - The groups are small and the number of samples decreases at the later visits. The mixed models assume that missing visits are unrelated to the outcome after adjustment for arm, visit and baseline value.
 - The p-values for the single visits and for the secondary comparisons are not adjusted for multiple testing, and the analyses of the donor are exploratory with only nine donors.

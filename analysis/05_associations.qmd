@@ -1148,6 +1148,26 @@ determinants |>
 Each point is one FMT recipient, and the outcome is the mean share of the donor's strains detected per follow-up sample (see the section on transfer per recipient). The correlations are Spearman rank correlations. Six characteristics were examined without adjustment for multiple testing, so the p-values are descriptive. With `r nrow(determinants)` recipients, a correlation of about `r round(qt(0.975, nrow(determinants) - 2) / sqrt(nrow(determinants) - 2 + qt(0.975, nrow(determinants) - 2)^2), 1)` is needed to reach p < 0.05, so moderate associations cannot be excluded. The characteristics of the donors take only nine different values and are shared between recipients of the same donor, so the 17 recipients are not independent for these characteristics and the p-values are too small. The dissimilarity between recipient and donor at baseline was close to 1 for almost all recipients, so it varies little. The number of strains in a baseline sample depends on both the diversity of the sample and the sequencing depth, which is why the Shannon index from MetaPhlAn is shown beside it.
 
 ```{r}
+#| label: baseline-strains-vs-sgbs
+
+# Strains in the baseline sample (InStrain) and SGBs in the baseline sample (MetaPhlAn)
+baseline_sgbs <- alpha_div |>
+  filter(sample_group == "Patient", arm == "FMT", visit == "b") |>
+  select(patient = subject, baseline_sgbs = richness)
+
+strains_vs_sgbs <- determinants |>
+  select(patient, n_baseline_strains) |>
+  inner_join(baseline_sgbs, by = "patient")
+
+ct_sgbs <- cor.test(strains_vs_sgbs$n_baseline_strains, strains_vs_sgbs$baseline_sgbs,
+  method = "spearman", exact = FALSE
+)
+few_strains <- strains_vs_sgbs$n_baseline_strains <= 4
+```
+
+The number of strains in the baseline sample (InStrain) and the number of SGBs in the baseline sample (MetaPhlAn) were correlated (Spearman rho `r sprintf("%.2f", ct_sgbs$estimate)`, `r p_text(ct_sgbs$p.value)`, n = `r nrow(strains_vs_sgbs)`). The `r sum(few_strains)` recipients with four or fewer strains at baseline had a median of `r median(strains_vs_sgbs$baseline_sgbs[few_strains])` SGBs, compared with `r median(strains_vs_sgbs$baseline_sgbs[!few_strains])` in the other recipients. A low number of strains therefore goes with a low richness in MetaPhlAn, which suggests that it reflects the biology of these recipients and not a technical limit of InStrain. This is an observation and not a test.
+
+```{r}
 #| label: determinants-numbers
 
 det_rho <- \(i) det_table[["Spearman rho"]][i]
@@ -2481,6 +2501,7 @@ Of the `r n_rec13` recipients, `r n_all` received all doses from the sequenced d
 # Limitations
 
 - The analyses are exploratory. They are based on `r nrow(recipient_transfer)` recipients and `r n_distinct(recipient_transfer$Donor)` donors, many comparisons were made without correction for multiple testing, and only strong associations could be detected.
+- Sequencing depth affects both the number of detected strains and the number of SGBs, so it can confound the comparisons between engraftment and diversity.
 - Each donor is represented by one sample, and engraftment is the number of donor strains detected in the recipient. The abundance of the strains was not analysed, so the share of the community that is donor-derived cannot be described.
 - The transfer of strains depends on how the reference genomes were built: strains with a reference assembled from the recipient's own sample or from the donor's own sample are easier to detect, and the rates for the other strains are probably underestimates.
 - Recipients of the same donor are not independent, and several donors have only one recipient, so the effect of the donor cannot be separated from the effect of the recipient.

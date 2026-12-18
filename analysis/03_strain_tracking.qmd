@@ -1281,7 +1281,32 @@ donor_strains |>
 Individuals are patients and donors. Donor-derived candidates are also counted among all strains. A strain found in two individuals is typically carried by a donor and one of its recipients. The second table shows donor strains, whether or not they were classified as candidates, that were also found in placebo patients.
 
 **Summary of the background check**
-Of the `r validation$n_candidates` distinct donor-derived candidate strains (`r nrow(donor_candidates)` recipient-strain pairs in `r n_distinct(donor_candidates$patient)` FMT recipients), `r validation$n_candidates_in_placebo` were detected in the `r validation$n_placebo` placebo patients with samples in InStrain (`r validation$n_placebo_baseline` with a baseline sample) and `r validation$n_candidates_in_other_baselines` in baseline samples from other patients (`r validation$n_baseline_patients` patients with a baseline sample across both arms). The comparison is able to detect shared strains, because `r validation$n_donor_strains_in_placebo` of `r validation$n_donor_strains` donor strains were detected in placebo patients (second table below). Strain clusters are highly specific (first table below): `r validation$pct_single_individual`% of the `r validation$n_strains` strains were detected in only one individual, and each candidate was detected in at most `r validation$max_individuals_candidate` individuals (median `r validation$median_individuals_candidate`), consistent with transfer from the donor to its recipients rather than widespread background strains. `r nrow(donor_strains) - nrow(donor_strains_distinct)` donor strains were shared between donors.
+Of the `r validation$n_candidates` distinct donor-derived candidate strains (`r nrow(donor_candidates)` recipient-strain pairs in `r n_distinct(donor_candidates$patient)` FMT recipients), `r validation$n_candidates_in_placebo` were detected in the `r validation$n_placebo` placebo patients with samples in InStrain (`r validation$n_placebo_baseline` with a baseline sample) and `r validation$n_candidates_in_other_baselines` in baseline samples from other patients (`r validation$n_baseline_patients` patients with a baseline sample across both arms). The comparison is able to detect shared strains, because `r validation$n_donor_strains_in_placebo` of `r validation$n_donor_strains` donor strains were detected in placebo patients (second table above). Strain clusters are highly specific (first table above): `r validation$pct_single_individual`% of the `r validation$n_strains` strains were detected in only one individual, and each candidate was detected in at most `r validation$max_individuals_candidate` individuals (median `r validation$median_individuals_candidate`), consistent with transfer from the donor to its recipients rather than widespread background strains. `r nrow(donor_strains) - nrow(donor_strains_distinct)` donor strains were shared between donors.
+
+```{r}
+#| label: strains-in-many-individuals
+
+# Strains carried by three or more individuals (patients and donors): are they donor-derived candidates?
+many_individuals <- filter(individual_counts, n_individuals >= 3)
+many_candidates <- semi_join(many_individuals, donor_candidates, by = c("genome", "cluster"))
+
+# Recipients per donor with a baseline sample and later samples
+included_recipients <- patient_info |>
+  filter(
+    patient %in% patient_sample_status$patient[patient_sample_status$status == "Included"],
+    !is.na(donor)
+  ) |>
+  count(donor, name = "n_recipients")
+
+# Donor strains detected in all recipients of the donor (donors with at least two recipients)
+transferred_to_all <- donor_candidates |>
+  distinct(donor, patient, genome, cluster) |>
+  count(donor, genome, cluster, name = "n_with_strain") |>
+  left_join(included_recipients, by = "donor") |>
+  filter(n_recipients >= 2, n_with_strain == n_recipients)
+```
+
+`r nrow(many_individuals)` strains were carried by three or more individuals, and `r nrow(many_candidates)` of them were donor-derived candidates. Among the `r sum(included_recipients$n_recipients >= 2)` donors with at least two recipients that could be assessed, `r nrow(transferred_to_all)` donor strains were detected in all recipients of the donor.
 
 ## Negative controls: wrong donor and placebo
 If the method is specific, it should rarely find candidates when recipients are paired with a donor they did not receive, or when placebo patients are paired with any donor.
@@ -1565,6 +1590,25 @@ Control matches are strains detected after baseline, not in the patient's own ba
 To estimate how often the method identifies donor-derived candidates without a real donor-recipient relationship, the analysis was repeated with FMT recipients paired with donors they did not receive and with placebo patients paired with all donors. Candidates were found in `r control_summary$wrong_with` of `r control_summary$wrong_n` wrong-donor pairs (`r round(100 * control_summary$wrong_with / control_summary$wrong_n)`%) and in `r control_summary$placebo_with` of `r control_summary$placebo_n` placebo pairs (`r round(100 * control_summary$placebo_with / control_summary$placebo_n)`%), compared with `r control_summary$own_with` of `r control_summary$own_n` pairs (`r round(100 * control_summary$own_with / control_summary$own_n)`%) with the correct donor. No control match was detected at more than `r control_summary$max_visits_control` post-FMT `r plural(control_summary$max_visits_control, "visit")`, whereas `r control_summary$own_persistent` of the `r control_summary$own_n` recipients had at least one candidate detected at two or more visits with their own donor.
 
 The `r control_summary$n_matches` control matches were caused by `r control_summary$n_strains` `r plural(control_summary$n_strains, "strain")`. `r control_summary$n_matches_background` matches (`r control_summary$n_strains_background` `r plural(control_summary$n_strains_background, "strain")`) were widespread background strains that were also detected in baseline samples from other patients or in other placebo patients, and these are excluded by the background filter. The remaining `r control_summary$n_matches_unexplained` matches (`r control_summary$n_strains_unexplained` `r plural(control_summary$n_strains_unexplained, "strain")`: `r control_summary$unexplained_strains`) were not found in the background and were detected at no more than `r control_summary$max_visits_unexplained` post-FMT `r plural(control_summary$max_visits_unexplained, "visit")` per patient. Possible explanations include donor strains carried by several donors but detected in only one donor sample, a shared exposure, or contamination. Of the `r control_summary$n_candidates` donor-derived candidate strains, `r control_summary$n_not_specific` were also detected in patients who received another donor or in placebo patients.
+
+### Candidates in the positive controls
+```{r}
+#| label: candidates-in-positive-controls
+
+positive_control_strains <- final_comparison_strain_clusters_faeces |>
+  filter(str_detect(sample, "^PosKontrol")) |>
+  distinct(genome, cluster)
+
+candidate_strains <- eng$candidates |>
+  filter(engraftment_candidate) |>
+  distinct(genome, cluster)
+
+candidates_in_positive <- semi_join(candidate_strains, positive_control_strains,
+  by = c("genome", "cluster")
+)
+```
+
+The positive controls (a mock community) carry `r nrow(positive_control_strains)` strain clusters, and `r nrow(candidates_in_positive)` of the `r nrow(candidate_strains)` candidate strains were also detected in a positive control. `r if (nrow(candidates_in_positive) > 0) "A candidate that is also found in a positive control may reflect contamination or an incorrect clustering and should be checked." else ""`
 
 ## Engraftment rate
 The engraftment rate puts the number of candidates in relation to the donor strains that could have been transferred, which makes the correct donor, wrong donors and placebo comparable.
@@ -2135,7 +2179,7 @@ Each row is a pair of the donor sample and a post-FMT sample from the recipient 
 
 **Summary of the similarity for donor-recipient candidate**
 
-The candidates were compared in `r nrow(candidate_ani)` pairs of the donor sample and a post-FMT recipient sample. None of the comparisons with little data were candidates. The popANI was at least 99.999% in `r sum(candidate_ani$popANI >= 0.99999)` pairs (minimum `r sprintf("%.3f", 100 * min(candidate_ani$popANI))`%), and all pairs rested on at least `r format(min(candidate_ani$compared_bases_count), big.mark = ",")` compared bases and `r round(100 * min(candidate_ani$percent_compared))`% of the genome. conANI was lower: it reached 99.999% in only `r sum(candidate_ani$conANI >= 0.99999)` pairs, and the median number of consensus SNPs was `r median(candidate_ani$consensus_SNPs)`, compared with `r median(candidate_ani$population_SNPs)` population SNPs. The same level of consensus SNPs was found in pairs of samples from the same patient that carried the same strain (median 95) and in other pairs of individuals sharing a strain cluster (median 96), so the difference between conANI and popANI is a general feature of samples within a strain cluster and not specific to donor-recipient pairs. Consensus SNPs, where the most common base differs but the samples share an allele, can arise when a sample contains a mixture of closely related strains or within-strain variation, or from mapping artefacts. This was not examined further, and the consensus SNPs are not used to infer the relative abundance of the donor strain in the recipient
+The candidates were compared in `r nrow(candidate_ani)` pairs of the donor sample and a post-FMT recipient sample. None of the comparisons with little data were candidates. The popANI was at least 99.999% in `r sum(candidate_ani$popANI >= 0.99999)` pairs (minimum `r sprintf("%.3f", 100 * min(candidate_ani$popANI))`%), and all pairs rested on at least `r format(min(candidate_ani$compared_bases_count), big.mark = ",")` compared bases and `r round(100 * min(candidate_ani$percent_compared))`% of the genome. conANI was lower: it reached 99.999% in only `r sum(candidate_ani$conANI >= 0.99999)` pairs, and the median number of consensus SNPs was `r median(candidate_ani$consensus_SNPs)`, compared with `r median(candidate_ani$population_SNPs)` population SNPs. The same level of consensus SNPs was found in pairs of samples from the same patient that carried the same strain (median 95) and in other pairs of individuals sharing a strain cluster (median 96), so the difference between conANI and popANI is a general feature of samples within a strain cluster and not specific to donor-recipient pairs. Consensus SNPs, where the most common base differs but the samples share an allele, can arise when a sample contains a mixture of closely related strains or within-strain variation, or from mapping artefacts. The consensus SNPs are not used to infer the relative abundance of the donor strain in the recipient
 
 ## Comparison with reference pairs
 To judge whether the similarity of the donor-recipient pairs is high or low, they are compared with pairs where the relation is known: (1) the same patient at different visits, where the same strain is expected to be present; (2) other pairs of individuals sharing a strain cluster, e.g. two patients who received FMT from the same donor and now share a donor-derived strain; and (3) pairs of different strains, i.e. the same genome in two samples whose strains were placed in different clusters (typically two individuals, each carrying their own strain of the same species), which show how different unrelated strains normally are. The comparison also shows how often different strains look as similar as the candidates.
