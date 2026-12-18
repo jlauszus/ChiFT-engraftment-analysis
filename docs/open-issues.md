@@ -33,8 +33,16 @@ Things that must be checked, decided or updated before the results are final. Ti
 - [ ] One strain is found in recipients of other donors without an explanation. Investigate it with the laboratory (sample handling and sequencing run), and check whether other donors carry it at low abundance.
 - [ ] Follow up on faecal samples that are registered in REDCap but not in the InStrain data (see the REDCap comparison in the section on missing samples; they are mainly at the later visits, V4 and V5, and two are baseline samples). Find out with the laboratory whether they were collected but not sequenced, not processed, or excluded in the quality control, and whether they can be added.
 - [ ] Check visits registered in REDCap without a faecal sample (not collected or not registered), in particular at baseline, where a sample is expected.
+- [ ] No similarity threshold for the candidates has been validated; the requirements used in the similarity section are illustrative. Decide on a threshold with the bioinformatician.
 - [ ] Add statistical testing suited to repeated measures when the final data are available.
 - [ ] Check the numbers in the limitations that depend on the reference collection (number of species represented by more than one genome, and genomes classified to species) when the final data are available.
+
+## Diversity analyses (`04_diversity`)
+
+- [ ] Add the MetaPhlAn version and database to the introduction of the report.
+- [ ] Update the paths to the MetaPhlAn and InStrain files when the final data are available (the InStrain sample list is read from `Outdated_results/`).
+- [ ] Decide whether the model checks of the mixed models (currently a hidden chunk) should be reported in the supplement.
+- [ ] Check the assumption that missing visits are unrelated to the outcome (for example by comparing the baseline values of patients with and without follow-up samples).
 
 ## Numbers typed in the text
 
