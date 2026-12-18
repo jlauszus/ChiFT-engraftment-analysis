@@ -1,0 +1,220 @@
+---
+title: "ChiFT engraftment: Donors"
+author: Johanne Sloth Lauszus
+---
+
+```{r setup}
+source(here::here("R/paths.R"))
+library(gtsummary)
+library(readxl)
+
+# Donor registry files (clinical folder, outside the repository)
+donor_data_consent <- read_tsv(file.path(clinical_dir, "donors", "consents_20260818.tsv"))
+donor_data_donations <- read_tsv(file.path(clinical_dir, "donors", "donations_20260818.tsv"))
+donor_data_questionnaire <- read_tsv(file.path(clinical_dir, "donors", "questionnaire_20260818.tsv"))
+
+# Files that link patients, donors and treatment (data folder)
+donor_id_mapping <- read_excel(
+  file.path(data_dir, "metadata", "ChiFT_donorkobling.xlsx"),
+  skip = 1
+)
+donor_treatment <- read_excel(file.path(data_dir, "metadata", "ChiFTn40_17032026.xlsx"))
+```
+
+# Introduction
+This report combines the donor registry files (consent, donations and questionnaire) into one table with one row per donor, and links each patient to the donor and the donation(s) received. The results are saved in the processed folder and used by all the other reports. The report must be rendered first.
+
+# Tidying data and creating one dataset
+```{r}
+# All regions are RegionM, all tappested are Skejby, and all donor_participant are 1, so these can be left out
+donor_data_donations |>
+  count(region, sort = TRUE)
+
+donor_data_donations |>
+  count(tappested, sort = TRUE)
+
+donor_data_questionnaire |>
+  count(donor_participant, sort = TRUE)
+
+
+# Merging donations to one donor per row
+donor_data_donations_wide <- donor_data_donations |>
+  arrange(cpr_enc, donation_date, donation_time, tap_enc) |>
+  group_by(cpr_enc) |>
+  mutate(donation_number = row_number()) |>
+  ungroup() |>
+  pivot_wider(
+    id_cols = cpr_enc,
+    names_from = donation_number,
+    values_from = c(
+      tap_enc,
+      donation_date,
+      donation_time,
+      donation_type,
+      donation_result,
+    ),
+    names_glue = "{.value}_donation_{donation_number}"
+  )
+
+# Merging datasets
+donor_data <- donor_data_consent |>
+  left_join(
+    donor_data_questionnaire |>
+      select(-donor_participant),
+    by = "cpr_enc"
+  ) |>
+  left_join(
+    donor_data_donations_wide,
+    by = "cpr_enc"
+  ) |>
+  arrange(chiFT_id) |>
+  relocate(chiFT_id, .before = 1)
+
+# Renaming of columns
+donor_data <- donor_data |>
+  rename(ChiFT_id = chiFT_id)
+donor_data <- donor_data |>
+  rename(questionnaire_submitdate = submitdate)
+
+# Age at the date of the questionnaire (the birth date itself is not kept in the saved data)
+donor_data <- donor_data |>
+  mutate(
+    age_at_questionnaire =
+      as.numeric(questionnaire_submitdate - as.Date(birthdate)) / 365.25
+  )
+```
+
+# Overview of donations
+```{r}
+# Total number of donations
+donor_data |>
+  summarise(
+    total_donations = sum(
+      rowSums(!is.na(across(starts_with("tap_enc_donation_"))))
+    )
+  )
+
+# Donations per donor
+donor_data |>
+  select(ChiFT_id, starts_with("tap_enc_donation_")) |>
+  mutate(
+    n_donations = rowSums(
+      !is.na(across(starts_with("tap_enc_donation_")))
+    )
+  ) |>
+  select(ChiFT_id, n_donations) |>
+  arrange(desc(n_donations))
+
+# New variable: number of donations
+donor_data <- donor_data |>
+  mutate(
+    no_of_donations = rowSums(
+      !is.na(across(starts_with("tap_enc_donation_")))
+    )
+  )
+```
+
+# A simple dataset without individual donation details
+The identifiers (encrypted CPR number) and the birth date are left out.
+
+```{r}
+donor_data_simple <- donor_data |>
+  select(
+    ChiFT_id,
+    sex,
+    questionnaire_submitdate,
+    age_at_questionnaire,
+    questionaire_weight,
+    questionaire_height,
+    questionaire_bmi,
+    questionaire_alcohol,
+    questionaire_alcoholcount,
+    questionaire_smoking,
+    questionaire_smokingcount,
+    questionaire_smokingyears,
+    no_of_donations
+  )
+```
+
+# Donor data related to the patients
+```{r}
+# Keep only patients and select relevant columns
+donor_treatment <- donor_treatment |>
+  filter(type == "patient") |>
+  select(id, treatment)
+
+# Tidy the donor id mapping: up to three tap numbers (doses) and up to two donation dates per patient
+donor_id_mapping <- donor_id_mapping |>
+  separate(
+    Tappenummer,
+    into = c("tappenummer_1", "tappenummer_2", "tappenummer_3"),
+    sep = " ",
+    extra = "drop",
+    fill = "right"
+  ) |>
+  separate(
+    Dato,
+    into = c("dato_1", "dato_2"),
+    sep = "\\s*\\.{2,}\\s*|\\s+(?=\\d{4}-\\d{2}-\\d{2})",
+    extra = "drop",
+    fill = "right"
+  )
+
+# Renaming columns and removing the empty column
+donor_id_mapping <- donor_id_mapping |>
+  rename(
+    rand_id = `Rand. Nr.`,
+    initials_pt = `Initialer pt`,
+    donor_id = "Donor ID",
+    chift_donor_id = "ChiFT ID",
+    chift_moma = "ChiFT_MOMA"
+  ) |>
+  select(-`...6`)
+
+# Adding the randomisation number to the treatment table to enable merging
+donor_treatment <- donor_treatment |>
+  mutate(
+    rand_id = as.numeric(stringr::str_extract(id, "(?<=-)\\d+$"))
+  ) |>
+  relocate(rand_id, .after = id)
+
+# Dataset connecting patient, treatment, donor and donation
+patient_treatment_mapping <- donor_treatment |>
+  left_join(
+    donor_id_mapping,
+    by = "rand_id"
+  )
+
+patient_treatment_mapping <- patient_treatment_mapping |>
+  mutate(
+    # 1 = FMT, 2 = placebo (check against the randomisation coding)
+    treatment_label = case_when(
+      treatment == 1 ~ "FMT",
+      treatment == 2 ~ "Placebo"
+    )
+  )
+
+stopifnot(
+  "One row per patient" = !anyDuplicated(patient_treatment_mapping$id),
+  "Treatment must be coded for all patients" = !anyNA(patient_treatment_mapping$treatment_label)
+)
+
+patient_treatment_mapping |>
+  count(treatment_label) |>
+  knitr::kable(caption = "Patients by treatment")
+```
+
+# Saving the results
+The files are saved in the processed folder (`CHIFT_CLINICAL_DIR/processed`, outside the repository) and used by the other reports.
+
+```{r}
+saveRDS(donor_data_simple, file.path(derived_dir, "donor_data_simple.rds"))
+saveRDS(patient_treatment_mapping, file.path(derived_dir, "patient_treatment_mapping.rds"))
+```
+
+# Session information
+```{r}
+#| label: session-info
+
+sessionInfo()
+```

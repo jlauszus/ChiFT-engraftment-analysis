@@ -1,0 +1,1188 @@
+---
+title: "ChiFT engraftment: Alpha and beta diversity"
+author: Johanne Sloth Lauszus
+---
+
+```{r setup}
+source(here::here("R/setup.R"))
+library(phyloseq)
+
+metaphlan <- readRDS(file.path(data_dir, "metaphlan", "ps_metaphlan_SGB.rds"))
+```
+
+# Introduction
+This report describes the composition and diversity of the faecal microbiota in the ChiFT mechanistic cohort (n = 40: 20 FMT recipients and 20 placebo patients, nine donors), based on MetaPhlAn profiles. The profiles are given at the level of species-level genome bins (SGBs). An SGB is a group of closely related genomes that corresponds roughly to a species; an SGB can have a species name or be unnamed. The first part of the report describes the data, the samples and the quality of the profiles, and the choices made before the diversity analyses. Alpha and beta diversity are analysed in the following sections. All analyses are descriptive unless stated otherwise.
+
+<!-- TODO: add the MetaPhlAn version and database -->
+
+# Data and sample overview
+Before the diversity analyses, the MetaPhlAn data are described: which samples are included, how they relate to the strain-level (InStrain) data, which kingdoms are present, and how the profiles were prepared.
+
+## The MetaPhlAn dataset
+```{r}
+#| label: metaphlan-dataset
+
+# The rank name for species is misspelled in the file
+colnames(tax_table(metaphlan))[colnames(tax_table(metaphlan)) == "Speies"] <- "Species"
+
+all_samples <- parse_sample_name(sample_names(metaphlan))
+n_saliva <- sum(all_samples$material == "saliva")
+
+tibble(
+  Measure = c("Samples", "Taxa", "Taxonomic ranks"),
+  Number = c(nsamples(metaphlan), ntaxa(metaphlan), length(rank_names(metaphlan)))
+) |>
+  knitr::kable(caption = "Overview of the MetaPhlAn dataset")
+
+# The seven taxonomic ranks, and the SGB identifier below them
+tax_ranks <- as.data.frame(tax_table(metaphlan))
+
+bind_rows(
+  tibble(
+    Rank = names(tax_ranks),
+    `Unique names` = unname(map_int(tax_ranks, \(x) n_distinct(x, na.rm = TRUE))),
+    Example = unname(map_chr(tax_ranks, \(x) str_remove(as.character(x[1]), "^[a-z]__")))
+  ),
+  tibble(
+    Rank = "SGB (taxon identifier)",
+    `Unique names` = ntaxa(metaphlan),
+    Example = taxa_names(metaphlan)[1]
+  )
+) |>
+  knitr::kable(caption = "Taxonomic ranks in the MetaPhlAn file")
+
+all_samples |>
+  count(`Sample type` = sample_group, Material = material, name = "Samples") |>
+  knitr::kable(caption = "Samples in the MetaPhlAn file by type and material")
+```
+*Table notes*
+
+The taxa are SGBs and, in addition, a small number of archaeal and eukaryotic taxa. The abundances are relative abundances in percent of the profile. Positive controls are a mock community. The taxonomy has seven ranks, from kingdom to species. Several SGBs can share the same species name. The file contains `r nsamples(metaphlan)` samples and `r ntaxa(metaphlan)` taxa. `r n_saliva` of the samples are saliva samples (with "spyt" in the sample name) and are not used in the analyses below, so all analyses are based on faecal samples.
+
+## Faecal samples and comparison with InStrain
+```{r}
+#| label: faecal-samples
+
+# Faecal samples with treatment arm and visit
+sample_table_metaphlan <- make_sample_table(sample_names(metaphlan), patient_info)
+
+instrain_samples <- read_tsv(
+  file.path(data_dir, "InStrain", "final_comparison_strain_clusters.tsv"),
+  col_select = sample, show_col_types = FALSE
+) |>
+  distinct()
+sample_table_instrain <- make_sample_table(instrain_samples$sample, patient_info)
+
+# Faecal samples from patients and donors are used in the diversity analyses
+keep_ids <- sample_table_metaphlan |>
+  filter(sample_group %in% c("Patient", "Donor")) |>
+  pull(sample_id)
+metaphlan_faeces <- prune_samples(keep_ids, metaphlan)
+metaphlan_faeces <- prune_taxa(taxa_sums(metaphlan_faeces) > 0, metaphlan_faeces)
+
+stopifnot(
+  "Species rank must be named correctly" = "Species" %in% rank_names(metaphlan),
+  "All pruned samples must be patient or donor faecal samples" =
+    setequal(sample_names(metaphlan_faeces), keep_ids)
+)
+
+# Samples found in only one of the two datasets
+only_in_metaphlan <- sample_table_metaphlan |>
+  filter(sample_group %in% c("Patient", "Donor")) |>
+  anti_join(sample_table_instrain, by = c("sample_key", "material")) |>
+  pull(sample_key)
+only_in_instrain <- sample_table_instrain |>
+  filter(sample_group %in% c("Patient", "Donor")) |>
+  anti_join(sample_table_metaphlan, by = c("sample_key", "material")) |>
+  pull(sample_key)
+
+n_positive_controls <- sum(sample_table_metaphlan$sample_group == "Positive control")
+
+compare_sample_sets(sample_table_instrain, sample_table_metaphlan, "InStrain", "MetaPhlAn") |>
+  knitr::kable(caption = "Faecal patient and donor samples in the InStrain and MetaPhlAn datasets")
+
+# The samples found in only one of the datasets
+tibble(
+  Sample = c(only_in_metaphlan, only_in_instrain),
+  `Found only in` = c(
+    rep("MetaPhlAn", length(only_in_metaphlan)),
+    rep("InStrain", length(only_in_instrain))
+  )
+) |>
+  knitr::kable(caption = "Faecal samples found in only one of the datasets")
+```
+*Table notes*
+
+Samples are matched on patient and visit (or donor), not on the file name.
+
+`r length(metaphlan_faeces@sam_data$meta_sample_id)` faecal samples from patients and donors were used. The `r n_positive_controls` faecal positive controls (a mock community) are not part of the diversity analyses. `r length(only_in_instrain)` samples were found only in the InStrain data, and `r length(only_in_metaphlan)` only in the MetaPhlAn data (`r paste(only_in_metaphlan, collapse = ", ")`).
+
+## Bacteria, archaea and eukaryotes
+```{r}
+#| label: metaphlan-kingdoms
+
+tax_df <- as.data.frame(tax_table(metaphlan_faeces)) |> rownames_to_column("sgb")
+
+otu_f <- as(otu_table(metaphlan_faeces), "matrix")
+if (taxa_are_rows(metaphlan_faeces)) otu_f <- t(otu_f)
+kingdom_of <- tax_df$Kingdom[match(colnames(otu_f), tax_df$sgb)]
+abundance_by_kingdom <- sapply(
+  split(seq_along(kingdom_of), kingdom_of),
+  \(i) rowSums(otu_f[, i, drop = FALSE])
+)
+
+stopifnot("Eukaryotes are expected in the file" = "k__Eukaryota" %in% colnames(abundance_by_kingdom))
+
+tibble(
+  Kingdom = str_remove(colnames(abundance_by_kingdom), "^k__"),
+  `Taxa` = as.integer(table(tax_df$Kingdom)[colnames(abundance_by_kingdom)]),
+  `Samples with the kingdom` = unname(colSums(abundance_by_kingdom > 0)),
+  `Median share of the profile (%)` = round(apply(abundance_by_kingdom, 2, median), 1),
+  `Maximum share of the profile (%)` = round(apply(abundance_by_kingdom, 2, max), 1)
+) |>
+  knitr::kable(caption = "Kingdoms in the faecal MetaPhlAn profiles")
+
+n_euk_samples <- sum(abundance_by_kingdom[, "k__Eukaryota"] > 0)
+max_euk_pct <- round(max(abundance_by_kingdom[, "k__Eukaryota"]))
+```
+*Table notes*
+
+All numbers are from the faecal samples of patients and donors. The share of the profile is the summed relative abundance of the taxa of the kingdom in each sample. The profiles are dominated by bacteria. Archaea make up a small part. Eukaryotes (fungi) were found in `r n_euk_samples` samples and in one sample made up `r max_euk_pct`% of the profile. The strain-level analyses are based on bacterial genomes, and a few samples with a large share of eukaryotes would have a large influence on alpha and beta diversity. The diversity analyses are therefore based on bacteria and archaea, and the eukaryotes are not included in the diversity analyses.
+
+## Preparation of the profiles
+```{r}
+#| label: metaphlan-normalisation
+
+# Bacteria and archaea only
+prokaryote_sgbs <- tax_df |>
+  filter(Kingdom %in% c("k__Bacteria", "k__Archaea")) |>
+  pull(sgb)
+
+metaphlan_prok <- prune_taxa(taxa_names(metaphlan_faeces) %in% prokaryote_sgbs, metaphlan_faeces)
+metaphlan_prok <- prune_taxa(taxa_sums(metaphlan_prok) > 0, metaphlan_prok)
+
+# Quality measures per sample, before normalisation
+otu_all <- as(otu_table(metaphlan_faeces), "matrix")
+if (taxa_are_rows(metaphlan_faeces)) otu_all <- t(otu_all)
+otu_prok <- as(otu_table(metaphlan_prok), "matrix")
+if (taxa_are_rows(metaphlan_prok)) otu_prok <- t(otu_prok)
+
+sample_qc_values <- tibble(
+  sample_id = rownames(otu_all),
+  classified_pct = rowSums(otu_all)
+) |>
+  left_join(
+    tibble(
+      sample_id = rownames(otu_prok),
+      prokaryote_pct = rowSums(otu_prok),
+      n_sgb = rowSums(otu_prok > 0)
+    ),
+    by = "sample_id"
+  )
+
+# Samples with a small bacterial and archaeal share are flagged for a sensitivity analysis
+prokaryote_threshold <- 60
+
+sample_info <- sample_table_metaphlan |>
+  filter(sample_id %in% sample_names(metaphlan_prok)) |>
+  left_join(sample_qc_values, by = "sample_id") |>
+  mutate(
+    arm = factor(arm, levels = c("FMT", "Placebo", "Donor")),
+    low_prokaryote = prokaryote_pct < prokaryote_threshold,
+    # Patients are included in the diversity analyses if they have a baseline sample
+    has_baseline = sample_group == "Donor" |
+      subject %in% subject[sample_group == "Patient" & !is.na(visit) & visit == "b"]
+  ) |>
+  as.data.frame() |>
+  column_to_rownames("sample_id")
+
+# Relative abundances scaled to sum 1 per sample
+metaphlan_rel <- transform_sample_counts(metaphlan_prok, \(x) x / sum(x))
+sample_data(metaphlan_rel) <- sample_data(sample_info)
+
+stopifnot(
+  "All samples must sum to 1" = all(abs(sample_sums(metaphlan_rel) - 1) < 1e-8),
+  "Sample information must cover all samples" =
+    setequal(rownames(sample_info), sample_names(metaphlan_rel)),
+  "No sample may lack a prokaryote share" = !anyNA(sample_info$prokaryote_pct)
+)
+
+# Samples that are flagged, and why
+flagged_samples <- sample_info |>
+  filter(low_prokaryote) |>
+  transmute(
+    Sample = sample_key, Arm = arm, Visit = visit,
+    `Bacteria and archaea (% of profile)` = round(prokaryote_pct, 1),
+    `Eukaryotes (% of profile)` = round(classified_pct - prokaryote_pct, 1),
+    `Not classified (%)` = round(100 - classified_pct, 1),
+    SGBs = n_sgb
+  ) |>
+  arrange(Sample)
+
+knitr::kable(
+  flagged_samples,
+  row.names = FALSE,
+  caption = paste0("Samples with less than ", prokaryote_threshold, "% bacteria and archaea in the profile")
+)
+
+stopifnot(
+  "All bacterial and archaeal SGBs in the faecal samples must be kept" =
+    length(prokaryote_sgbs) == ntaxa(metaphlan_prok)
+)
+```
+*Table notes*
+
+`r nrow(flagged_samples)` samples have less than `r prokaryote_threshold`% bacteria and archaea (`r paste(flagged_samples$Sample, collapse = ", ")`). In some of them eukaryotes make up most of the profile, and in others much of the profile could not be classified. The flagged samples are used for a sensitivity analysis. The threshold was chosen after inspecting the data and is not a quality limit.
+
+Eukaryotes were removed, and the remaining abundances were scaled to sum 1 in each sample (`r ntaxa(metaphlan_prok)` bacterial and archaeal SGBs remain). The share of the profile that was bacterial or archaeal before scaling is kept for each sample.
+
+## Samples per treatment arm and visit
+```{r}
+#| label: samples-per-arm-visit
+
+sample_info |>
+  filter(sample_group == "Patient") |>
+  count(Arm = arm, visit) |>
+  pivot_wider(names_from = visit, values_from = n, values_fill = 0) |>
+  knitr::kable(caption = "Faecal samples per treatment arm and visit in the MetaPhlAn data")
+
+visit_cols <- c("b", paste0("v", 1:5))
+
+patient_visits <- sample_info |>
+  filter(sample_group == "Patient") |>
+  transmute(Patient = subject, visit = as.character(visit), present = "x") |>
+  pivot_wider(names_from = visit, values_from = present, values_fill = "")
+
+patient_overview <- patient_info |>
+  transmute(Patient = patient, Arm = arm) |>
+  left_join(patient_visits, by = "Patient") |>
+  mutate(across(any_of(visit_cols), \(x) replace_na(x, ""))) |>
+  select(Patient, Arm, any_of(visit_cols)) |>
+  arrange(Arm, as.numeric(str_extract(Patient, "\\d+$")))
+
+knitr::kable(patient_overview, caption = "Faecal samples per patient and visit (x = sample in the MetaPhlAn data)")
+
+n_missing_baseline <- sum(patient_overview$b == "")
+
+no_sample_patients <- patient_overview$Patient[
+  rowSums(patient_overview[visit_cols] != "") == 0
+]
+```
+*Table notes*
+
+b = baseline, v1-v5 = follow-up visits. The number of samples decreases over time, so comparisons at the later visits rest on few samples. `r n_missing_baseline` patients have no baseline sample. Of these, `r length(no_sample_patients)` have no faecal samples at all (`r paste(no_sample_patients, collapse = ", ")`), so `r 20 - length(no_sample_patients)` of the 20 FMT recipients are included. The others have samples at follow-up only.
+
+## Quality of the profiles
+```{r}
+#| label: metaphlan-quality
+
+describe_range <- \(x) sprintf("%.0f (%.0f-%.0f)", median(x), min(x), max(x))
+
+sample_info |>
+  group_by(`Sample type` = sample_group) |>
+  summarise(
+    Samples = n(),
+    `Profile classified (%), median (range)` = describe_range(classified_pct),
+    `Bacteria and archaea (% of profile), median (range)` = describe_range(prokaryote_pct),
+    `SGBs per sample, median (range)` = describe_range(n_sgb),
+    .groups = "drop"
+  ) |>
+  knitr::kable(caption = "Quality of the faecal MetaPhlAn profiles by sample type")
+
+overview_numbers <- list(
+  n_faecal = nrow(sample_info),
+  n_patient_samples = sum(sample_info$sample_group == "Patient"),
+  n_donor_samples = sum(sample_info$sample_group == "Donor"),
+  n_flagged = sum(sample_info$low_prokaryote)
+)
+```
+*Table notes*
+
+Profile classified is the summed relative abundance of all taxa in the file, so it shows how much of the profile MetaPhlAn could classify. The number of SGBs counts bacterial and archaeal SGBs. Patients have fewer SGBs than donors, which is a description and not a test. Low diversity is part of what the analyses are meant to describe, so no sample was removed because of few SGBs.
+
+```{r}
+#| label: sgb-patients-donors
+#| fig-width: 5
+#| fig-height: 4
+#| fig-cap: "Number of bacterial and archaeal SGBs per sample in the donors and in the patients at baseline (before treatment). Each point is a sample, and boxes show the median and quartiles."
+#| fig-alt: "Number of SGBs in the donors and in the FMT and placebo patients at baseline. The patients have fewer SGBs than the donors."
+
+richness_baseline <- sample_info |>
+  filter(sample_group == "Donor" | (sample_group == "Patient" & visit == "b")) |>
+  mutate(group = factor(
+    if_else(sample_group == "Donor", "Donor", as.character(arm)),
+    levels = c("Donor", "FMT", "Placebo")
+  ))
+
+sgb_median <- tapply(richness_baseline$n_sgb, richness_baseline$group, median)
+sgb_n <- table(richness_baseline$group)
+
+ggplot(richness_baseline, aes(group, n_sgb, colour = group, shape = group)) +
+  geom_boxplot(outlier.shape = NA, fill = NA, width = 0.5) +
+  geom_jitter(width = 0.15, size = 2, alpha = 0.8) +
+  scale_colour_manual(values = arm_colours, guide = "none") +
+  scale_shape_manual(values = arm_shapes, guide = "none") +
+  labs(x = NULL, y = "Number of SGBs") +
+  theme_chift()
+```
+*Figure notes*
+
+The figure shows the baseline samples of the patients (`r sgb_n[["FMT"]]` FMT and `r sgb_n[["Placebo"]]` placebo) and the `r sgb_n[["Donor"]]` donor samples. The median number of SGBs was `r sgb_median[["FMT"]]` in the FMT group and `r sgb_median[["Placebo"]]` in the placebo group, compared with `r sgb_median[["Donor"]]` in the donors. The comparison is descriptive. The number of SGBs depends on the sequencing depth and the detection limit of the method.
+
+**Summary of the data overview**
+
+The MetaPhlAn data contained `r overview_numbers$n_faecal` faecal samples from patients (`r overview_numbers$n_patient_samples`) and donors (`r overview_numbers$n_donor_samples`), and these were used in the diversity analyses. All samples in the InStrain data were also in the MetaPhlAn data, so the two datasets can be combined. The profiles consisted mainly of bacteria; eukaryotes were removed and the profiles were scaled to sum 1 before the diversity analyses. `r overview_numbers$n_flagged` samples had a small share of bacteria and archaea and are used in a sensitivity analysis. The number of samples decreases from baseline to the last visit, and `r n_missing_baseline` patients have no baseline sample.
+
+# Alpha diversity
+Alpha diversity describes the diversity within each sample. Two measures are used: richness, the number of SGBs detected in the sample, and the Shannon index, which also takes the evenness of the abundances into account (natural logarithm; a higher value means a more diverse sample). Both are calculated for bacteria and archaea on the scaled profiles. The results in this section are descriptive, and the statistical tests are performed in section 4.3 and 5.
+
+## Alpha diversity by treatment arm and visit
+```{r}
+#| label: alpha-diversity
+
+# Relative abundances (samples x SGBs)
+otu_rel <- as(otu_table(metaphlan_rel), "matrix")
+if (taxa_are_rows(metaphlan_rel)) otu_rel <- t(otu_rel)
+
+shannon_index <- \(p) {
+  p <- p[p > 0]
+  -sum(p * log(p))
+}
+
+alpha_div_all <- sample_info |>
+  rownames_to_column("sample_id") |>
+  mutate(
+    shannon = unname(apply(otu_rel[sample_id, , drop = FALSE], 1, shannon_index)),
+    richness = n_sgb
+  )
+
+# Patients without a baseline sample are not included in the analyses of alpha diversity
+alpha_excluded <- alpha_div_all |>
+  filter(sample_group == "Patient", !has_baseline) |>
+  distinct(subject, arm)
+
+alpha_div <- alpha_div_all |> filter(has_baseline)
+
+stopifnot(
+  "Every included patient must have a baseline sample" =
+    all(alpha_div$subject[alpha_div$sample_group == "Patient"] %in%
+      alpha_div$subject[alpha_div$sample_group == "Patient" & alpha_div$visit == "b"])
+)
+
+stopifnot(
+  "Richness must agree with the abundance table" =
+    all(alpha_div$richness == unname(rowSums(otu_rel[alpha_div$sample_id, ] > 0))),
+  "Shannon cannot exceed the log of the richness" =
+    all(alpha_div$shannon <= log(alpha_div$richness) + 1e-8)
+)
+
+shannon_txt <- \(x) sprintf(
+  "%.2f (%.2f-%.2f)", median(x),
+  quantile(x, 0.25, names = FALSE), quantile(x, 0.75, names = FALSE)
+)
+richness_txt <- \(x) sprintf(
+  "%.0f (%.0f-%.0f)", median(x),
+  quantile(x, 0.25, names = FALSE), quantile(x, 0.75, names = FALSE)
+)
+
+alpha_summary <- alpha_div |>
+  filter(sample_group == "Patient") |>
+  group_by(Arm = arm, Visit = visit) |>
+  summarise(
+    Samples = n(),
+    `Shannon, median (Q1-Q3)` = shannon_txt(shannon),
+    `SGBs, median (Q1-Q3)` = richness_txt(richness),
+    .groups = "drop"
+  ) |>
+  mutate(across(c(Arm, Visit), as.character))
+
+donor_summary <- alpha_div |>
+  filter(sample_group == "Donor") |>
+  summarise(
+    Arm = "Donor", Visit = "-", Samples = n(),
+    `Shannon, median (Q1-Q3)` = shannon_txt(shannon),
+    `SGBs, median (Q1-Q3)` = richness_txt(richness)
+  )
+
+bind_rows(alpha_summary, donor_summary) |>
+  knitr::kable(caption = "Alpha diversity by treatment arm and visit")
+```
+*Table notes*
+
+Q1-Q3 is the interquartile range. Richness is the number of bacterial and archaeal SGBs with an abundance above zero. The profiles come from MetaPhlAn, so richness depends on the sequencing depth and the detection limit of the method. The samples from the same patient are not independent. Patients without a baseline sample are not included in the analyses of alpha diversity, so that all analyses are based on the same patients: `r nrow(alpha_excluded)` patients had follow-up samples but no baseline sample (`r paste(alpha_excluded$subject, collapse = ", ")`). Two FMT recipients have no samples at all and are therefore not in the data (see the overview). 
+
+```{r}
+#| label: alpha-by-visit
+#| fig-width: 8
+#| fig-height: 4.2
+#| fig-cap: "Shannon index by visit and treatment arm. Each point is a sample, boxes show the median and quartiles, and the grey band shows the range of the donors."
+#| fig-alt: "Shannon index at baseline and visits 1 to 5 for FMT and placebo patients, with the range of the donors as a grey band."
+
+donor_shannon <- alpha_div |>
+  filter(sample_group == "Donor") |>
+  pull(shannon)
+
+alpha_div |>
+  filter(sample_group == "Patient") |>
+  plot_alpha("shannon", "Shannon index", donor_values = donor_shannon)
+
+alpha_medians <- alpha_div |>
+  filter(sample_group == "Patient") |>
+  group_by(arm, visit) |>
+  summarise(shannon = median(shannon), .groups = "drop")
+get_median <- \(a, v) round(alpha_medians$shannon[alpha_medians$arm == a & alpha_medians$visit == v], 2)
+```
+
+```{r}
+#| label: richness-by-visit
+#| fig-width: 8
+#| fig-height: 4.2
+#| fig-cap: "Number of SGBs by visit and treatment arm. Each point is a sample, boxes show the median and quartiles, and the grey band shows the range of the donors."
+#| fig-alt: "Number of SGBs at baseline and visits 1 to 5 for FMT and placebo patients, with the range of the donors as a grey band."
+
+donor_richness <- alpha_div |>
+  filter(sample_group == "Donor") |>
+  pull(richness)
+
+alpha_div |>
+  filter(sample_group == "Patient") |>
+  plot_alpha("richness", "Number of SGBs", donor_values = donor_richness)
+```
+
+## Change from baseline
+```{r}
+#| label: alpha-change
+#| fig-width: 8
+#| fig-height: 4.2
+#| fig-cap: "Change in the Shannon index from baseline by visit and treatment arm. Each point is a sample compared with the same patient's baseline sample."
+#| fig-alt: "Change in the Shannon index from baseline at visits 1 to 5 for FMT and placebo patients."
+
+baseline_values <- alpha_div |>
+  filter(sample_group == "Patient", visit == "b") |>
+  select(subject, baseline_shannon = shannon, baseline_richness = richness)
+
+alpha_change <- alpha_div |>
+  filter(sample_group == "Patient", visit != "b") |>
+  inner_join(baseline_values, by = "subject") |>
+  mutate(
+    change_shannon = shannon - baseline_shannon,
+    change_richness = richness - baseline_richness
+  )
+
+alpha_change |>
+  plot_alpha("change_shannon", "Change in Shannon index from baseline", zero_line = TRUE)
+```
+
+
+
+```{r}
+#| label: alpha-change-table
+# Samples at follow-up visits
+alpha_change |>
+  count(Arm = arm, Visit = visit) |>
+  pivot_wider(names_from = Visit, values_from = n, values_fill = 0) |>
+  knitr::kable(caption = "Samples with a baseline sample, by treatment arm and visit")
+
+# Change in alpha-diversity by numbers
+change_txt <- \(x, d) sprintf(
+  paste0("%.", d, "f (%.", d, "f to %.", d, "f)"),
+  median(x), quantile(x, 0.25, names = FALSE), quantile(x, 0.75, names = FALSE)
+)
+
+alpha_change |>
+  group_by(Arm = arm, Visit = visit) |>
+  summarise(
+    Samples = n(),
+    `Change in Shannon, median (Q1 to Q3)` = change_txt(change_shannon, 2),
+    `Change in SGBs, median (Q1 to Q3)` = change_txt(change_richness, 0),
+    .groups = "drop"
+  ) |>
+  knitr::kable(caption = "Change from baseline by treatment arm and visit")
+```
+*Table notes*
+
+Only patients with a baseline sample are included, so the numbers are lower than in the table above.
+
+**Summary of alpha diversity**
+
+At baseline, the Shannon index was lower in the patients than in the donors (median `r get_median("FMT", "b")` in the FMT group and `r get_median("Placebo", "b")` in the placebo group, compared with `r round(median(donor_shannon), 2)` in the donors), and the number of SGBs was lower in the same way. Diversity increased over the visits in both treatment arms, including the placebo group, and at the last visits some patients reached the range of the donors. The median change from baseline was larger in the FMT group than in the placebo group at most visits, but the spread was wide, the groups overlapped, and the number of samples decreases from baseline to the later visits. The FMT group started at a lower level than the placebo group. No statistical tests have been performed, so the results are descriptive.
+
+# Beta diversity
+Beta diversity describes how different the samples are from each other. It is calculated as the Bray-Curtis dissimilarity between samples on the scaled bacterial and archaeal profiles (0 = identical profiles, 1 = no shared SGBs, weighted by abundance). The same samples are used as in the analyses of alpha diversity, i.e. patients with a baseline sample and the donors. 
+
+## Overall composition
+```{r}
+#| label: beta-pcoa
+#| fig-width: 9
+#| fig-height: 6
+#| fig-cap: "Principal coordinates analysis (PCoA) of the Bray-Curtis dissimilarity. Each point is a sample, and the donors (grey) are shown in every panel for reference."
+#| fig-alt: "PCoA plot with one panel per visit. FMT and placebo patients are shown with the donor samples in grey as a reference."
+
+beta_samples <- alpha_div$sample_id
+
+bc <- vegan::vegdist(otu_rel[beta_samples, , drop = FALSE], method = "bray")
+bc_mat <- as.matrix(bc)
+
+stopifnot(
+  "Bray-Curtis must be between 0 and 1" = all(bc_mat >= 0 & bc_mat <= 1 + 1e-8),
+  "Distance matrix must be complete" = !anyNA(bc_mat),
+  "Distance matrix must follow the sample order" = identical(rownames(bc_mat), beta_samples)
+)
+
+pcoa <- cmdscale(bc, k = 2, eig = TRUE)
+pcoa_var <- round(100 * pcoa$eig[1:2] / sum(pcoa$eig[pcoa$eig > 0]), 1)
+
+pcoa_df <- tibble(
+  sample_id = beta_samples,
+  PC1 = pcoa$points[, 1],
+  PC2 = pcoa$points[, 2]
+) |>
+  left_join(alpha_div |> select(sample_id, subject, sample_group, arm, visit), by = "sample_id")
+
+ggplot() +
+  geom_point(
+    data = filter(pcoa_df, sample_group == "Donor") |> select(-visit),
+    aes(PC1, PC2), colour = arm_colours[["Donor"]], shape = arm_shapes[["Donor"]], size = 2, alpha = 0.7
+  ) +
+  geom_point(
+    data = filter(pcoa_df, sample_group == "Patient"),
+    aes(PC1, PC2, colour = arm, shape = arm), size = 2
+  ) +
+  facet_wrap(~ visit, labeller = as_labeller(c(b = "Baseline", v1 = "v1", v2 = "v2", v3 = "v3", v4 = "v4", v5 = "v5"))) +
+  scale_colour_manual(values = arm_colours[c("FMT", "Placebo")], name = NULL) +
+  scale_shape_manual(values = arm_shapes[c("FMT", "Placebo")], name = NULL) +
+  labs(
+    x = paste0("PC1 (", pcoa_var[1], "%)"),
+    y = paste0("PC2 (", pcoa_var[2], "%)")
+  ) +
+  theme_chift()
+
+```
+*Table notes*
+
+The two axes explain `r pcoa_var[1]`% and `r pcoa_var[2]`% of the variation. The donor samples are the same in all panels.
+
+## Distance to the donor and to baseline
+```{r}
+#| label: beta-distances
+
+# Distance from each FMT recipient's sample to the samples of the donor the patient received
+donor_samples <- alpha_div |>
+  filter(sample_group == "Donor") |>
+  select(donor_sample = sample_id, donor = subject)
+
+fmt_samples <- alpha_div |>
+  filter(sample_group == "Patient", arm == "FMT") |>
+  select(sample_id, subject, arm, visit, donor = donor_received)
+
+stopifnot(
+  "Donor names in the patient table must match the donor samples" =
+    all(fmt_samples$donor %in% donor_samples$donor)
+)
+
+donor_distance <- fmt_samples |>
+  inner_join(donor_samples, by = "donor", relationship = "many-to-many") |>
+  mutate(distance = bc_mat[cbind(sample_id, donor_sample)]) |>
+  group_by(sample_id, subject, arm, visit, donor) |>
+  summarise(distance = median(distance), .groups = "drop")
+
+# Distance from each follow-up sample to the same patient's baseline sample
+baseline_ids <- alpha_div |>
+  filter(sample_group == "Patient", visit == "b") |>
+  select(subject, baseline_id = sample_id)
+
+baseline_distance <- alpha_div |>
+  filter(sample_group == "Patient", visit != "b") |>
+  inner_join(baseline_ids, by = "subject") |>
+  mutate(distance = bc_mat[cbind(sample_id, baseline_id)])
+
+stopifnot(
+  "Every FMT sample must have a distance to the donor" =
+    setequal(donor_distance$sample_id, fmt_samples$sample_id),
+  "Every follow-up sample must have a distance to baseline" =
+    nrow(baseline_distance) == sum(alpha_div$sample_group == "Patient" & alpha_div$visit != "b")
+)
+
+# For scale: distance between donor samples
+donor_ids <- donor_samples$donor_sample
+donor_mat <- bc_mat[donor_ids, donor_ids]
+donor_between <- median(donor_mat[upper.tri(donor_mat)])
+
+dist_txt <- \(x) sprintf("%.2f (%.2f-%.2f)", median(x),
+                         quantile(x, 0.25, names = FALSE), quantile(x, 0.75, names = FALSE))
+
+bind_rows(
+  donor_distance |> group_by(Measure = "Distance to own donor", Arm = arm, Visit = visit),
+  baseline_distance |> group_by(Measure = "Distance to own baseline", Arm = arm, Visit = visit)
+) |>
+  mutate(Measure = factor(Measure, levels = c("Distance to own donor", "Distance to own baseline"))) |>
+  summarise(Samples = n(), `Bray-Curtis, median (Q1-Q3)` = dist_txt(distance), .groups = "drop") |>
+  mutate(across(c(Arm, Visit), as.character)) |>
+  knitr::kable(caption = "Bray-Curtis dissimilarity to the donor and to the patient's own baseline sample")
+```
+*Table notes*
+
+The distance to the donor is only defined for FMT recipients. If a donor has more than one sample, the median distance to the donor's samples is used. The median distance between donor samples is `r round(donor_between, 2)`, which shows the typical difference between two donors.
+
+```{r}
+#| label: beta-donor-distance-plot
+#| fig-width: 8
+#| fig-height: 4.2
+#| fig-cap: "Bray-Curtis dissimilarity between FMT recipients and their donor by visit. Each point is a sample, and lower values mean more similar to the donor."
+#| fig-alt: "Bray-Curtis dissimilarity to the donor at baseline and visits 1 to 5 for FMT recipients."
+
+donor_distance |>
+  plot_alpha("distance", "Bray-Curtis dissimilarity to own donor")
+```
+
+```{r}
+#| label: beta-baseline-distance-plot
+#| fig-width: 8
+#| fig-height: 4.2
+#| fig-cap: "Bray-Curtis dissimilarity to the patient's own baseline sample by visit and treatment arm. Each point is a sample."
+#| fig-alt: "Bray-Curtis dissimilarity to baseline at visits 1 to 5 for FMT and placebo patients."
+
+baseline_distance |>
+  plot_alpha("distance", "Bray-Curtis dissimilarity to own baseline")
+```
+**Summary of beta diversity**
+
+At baseline, the FMT recipients were very different from their donors (median Bray-Curtis dissimilarity 0.97), much more than the donors were from each other (0.61). After FMT the dissimilarity to the donor decreased (median 0.80 to 0.87 at visits 1 to 5) but did not reach the level between donors, and the spread was wide: some recipients were close to their donor, and others remained dissimilar. The FMT recipients changed more from their own baseline sample than the placebo patients (median dissimilarity 0.79 to 0.95 compared with 0.55 to 0.79), but the placebo patients also changed over time. The difference in change from baseline between the groups is tested in section 5. The number of samples decreases at the later visits, and no statistical tests have been performed, so the results are descriptive.
+
+## Tests of composition
+```{r}
+#| label: beta-permanova
+
+set.seed(2026)
+n_perm <- 9999
+
+# FMT versus placebo at each visit (one sample per patient and visit)
+permanova_visit <- map(c("b", paste0("v", 1:5)), \(v) {
+  meta <- alpha_div |> filter(sample_group == "Patient", visit == v)
+  meta$arm <- factor(as.character(meta$arm))
+  stopifnot("Both arms must be present at each visit" = nlevels(meta$arm) == 2)
+  d <- as.dist(bc_mat[meta$sample_id, meta$sample_id])
+
+  fit <- vegan::adonis2(d ~ arm, data = meta, permutations = n_perm)
+  disp <- vegan::permutest(vegan::betadisper(d, meta$arm), permutations = n_perm)
+
+  tibble(
+    Visit = v,
+    FMT = sum(meta$arm == "FMT"),
+    Placebo = sum(meta$arm == "Placebo"),
+    R2 = fit$R2[1],
+    p = fit$`Pr(>F)`[1],
+    p_dispersion = disp$tab[1, "Pr(>F)"]
+  )
+}) |>
+  list_rbind() |>
+  mutate(p_holm = p.adjust(p, method = "holm"))
+
+format_p <- \(p) ifelse(p < 1 / n_perm, paste0("<", format(1 / n_perm, scientific = FALSE)), sprintf("%.3f", p))
+
+permanova_visit |>
+  transmute(
+    Visit, FMT, Placebo,
+    `R2` = sprintf("%.3f", R2),
+    `p` = format_p(p),
+    `p (Holm, six visits)` = format_p(p_holm),
+    `p (dispersion)` = format_p(p_dispersion)
+  ) |>
+  knitr::kable(caption = "PERMANOVA of Bray-Curtis dissimilarity, FMT versus placebo at each visit")
+
+# Change over the visits within each arm, permuting visits within patients only
+permanova_time <- map(c("FMT", "Placebo"), \(a) {
+  meta <- alpha_div |> filter(sample_group == "Patient", arm == a)
+  d <- as.dist(bc_mat[meta$sample_id, meta$sample_id])
+  fit <- vegan::adonis2(
+    d ~ visit, data = meta,
+    permutations = permute::how(nperm = n_perm, blocks = factor(meta$subject))
+  )
+  tibble(
+    Arm = a,
+    Patients = n_distinct(meta$subject),
+    Samples = nrow(meta),
+    R2 = fit$R2[1],
+    p = fit$`Pr(>F)`[1]
+  )
+}) |>
+  list_rbind()
+
+permanova_time |>
+  mutate(R2 = sprintf("%.3f", R2), p = format_p(p)) |>
+  knitr::kable(caption = "PERMANOVA of change over the visits within each treatment arm (permutations within patient)")
+```
+*Table notes*
+
+PERMANOVA tests whether the centre (average composition) differs between groups. R2 is the share of the variation in Bray-Curtis dissimilarity explained by the grouping. p-values come from `r format(n_perm, big.mark = ",")` permutations. The p-value for dispersion tests whether the spread within the groups differs, since a difference in spread can also give a significant PERMANOVA. For the comparison of FMT and placebo, the six visits are six tests, and the Holm-adjusted p-values take this into account. At baseline no difference is expected, since patients were randomised. In the test of change over visits, visit labels are permuted only within each patient, so the repeated samples from the same patient are handled correctly. The test shows whether the composition changes over time within an arm, and it does not compare the arms.
+
+**Summary of the tests of composition**
+
+At baseline there was no difference in overall composition between the FMT and placebo groups, as expected after randomisation (R2 = 0.029, p = 0.44). The groups did not differ at any follow-up visit either (R2 = 0.03 to 0.05, all p > 0.5; no p-value was below 0.05 after Holm adjustment), and the spread within the groups did not differ. The composition changed over the visits within both the FMT group (R2 = 0.072, p = 0.001) and the placebo group (R2 = 0.057, p = 0.001). The number of patients is small, especially at the later visits, so the lack of a difference between the groups does not show that there is none. The tests compare the average composition of the groups and do not test whether the change from baseline differs between the groups.
+
+# Comparison of FMT and placebo
+
+## FMT versus Placebo 
+The alpha diversity and the distance to baseline are compared between FMT and placebo with linear mixed models. The models use the follow-up samples (visits 1 to 5) of patients with a baseline sample. The fixed effects are treatment arm, visit and their interaction, and for the Shannon index and richness also the patient's baseline value. A random intercept for each patient takes the repeated samples into account. The estimates are differences between FMT and placebo, so a positive value means higher in the FMT group.
+
+```{r}
+#| label: mixed-models
+
+library(nlme)
+
+mm_data <- alpha_change |>
+  mutate(
+    arm = factor(as.character(arm), levels = c("Placebo", "FMT")),
+    visit = droplevels(factor(visit))
+  )
+
+mm_dist <- baseline_distance |>
+  mutate(
+    arm = factor(as.character(arm), levels = c("Placebo", "FMT")),
+    visit = droplevels(factor(visit))
+  )
+
+# Written out one by one, because emmeans needs the model call to be explicit
+fit_shannon <- lme(shannon ~ baseline_shannon + arm * visit, random = ~ 1 | subject,
+                   data = mm_data, na.action = na.exclude)
+fit_richness <- lme(richness ~ baseline_richness + arm * visit, random = ~ 1 | subject,
+                    data = mm_data, na.action = na.exclude)
+fit_distance <- lme(distance ~ arm * visit, random = ~ 1 | subject,
+                    data = mm_dist, na.action = na.exclude)
+
+fmt_p <- \(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+fmt_est <- \(est, lo, hi, d) {
+  z <- \(x) ifelse(round(x, d) == 0, 0, x)
+  sprintf("%.*f (%.*f to %.*f)", d, z(est), d, z(lo), d, z(hi))
+}
+
+# Overall difference between the arms, averaged over visits, and the test of arm x visit
+mm_overall <- \(fit, outcome, d) {
+  res <- summary(pairs(emmeans::emmeans(fit, ~ arm), reverse = TRUE), infer = TRUE)
+  tibble(
+    Outcome = outcome,
+    `FMT minus placebo (95% CI)` = fmt_est(res$estimate, res$lower.CL, res$upper.CL, d),
+    p = fmt_p(res$p.value),
+    `p (arm x visit)` = fmt_p(anova(fit, type = "marginal")["arm:visit", "p-value"])
+  )
+}
+
+# Difference between the arms at each visit
+mm_visit <- \(fit, outcome, d) {
+  res <- summary(pairs(emmeans::emmeans(fit, ~ arm | visit), reverse = TRUE, adjust = "none"),
+                 infer = TRUE)
+  tibble(
+    Outcome = outcome, Visit = as.character(res$visit),
+    `FMT minus placebo (95% CI)` = fmt_est(res$estimate, res$lower.CL, res$upper.CL, d),
+    p = fmt_p(res$p.value)
+  )
+}
+
+bind_rows(
+  mm_overall(fit_shannon, "Shannon index", 2),
+  mm_overall(fit_richness, "Number of SGBs", 0),
+  mm_overall(fit_distance, "Bray-Curtis dissimilarity to baseline", 2)
+) |>
+  knitr::kable(caption = "Difference between FMT and placebo, averaged over visits 1 to 5")
+
+bind_rows(
+  mm_visit(fit_shannon, "Shannon index", 2),
+  mm_visit(fit_richness, "Number of SGBs", 0),
+  mm_visit(fit_distance, "Bray-Curtis dissimilarity to baseline", 2)
+) |>
+  knitr::kable(caption = "Difference between FMT and placebo at each visit")
+
+mm_n <- mm_data |> group_by(arm) |> summarise(patients = n_distinct(subject), samples = n())
+```
+*Table notes*
+
+The models include `r mm_n$patients[mm_n$arm == "FMT"]` FMT and `r mm_n$patients[mm_n$arm == "Placebo"]` placebo patients with at least one follow-up sample (`r mm_n$samples[mm_n$arm == "FMT"]` and `r mm_n$samples[mm_n$arm == "Placebo"]` samples). The Shannon index and number of SGBs are adjusted for the patient's baseline value; the dissimilarity to baseline is not, since the baseline sample is the reference. The overall difference is the average of the differences at the five visits. p (arm x visit) tests whether the difference between the arms varies between visits. The p-values for the single visits are not adjusted for multiple testing and are shown for description. The models assume that the missing visits are unrelated to the outcome after adjustment for arm, visit and baseline.
+
+```{r}
+#| label: model-checks
+#| include: false
+
+# Model checks for the mixed models (not shown in the report) ---------------
+# Run the chunk interactively in RStudio to see the diagnostic plots.
+# The choices below are based on the plots and on whether the conclusions
+# change, not on the p-values of the normality tests (with ~130 samples
+# these tests react to small, unimportant deviations).
+
+models <- list(Shannon = fit_shannon, Richness = fit_richness, Distance = fit_distance)
+
+# 1. Residual plots ----------------------------------------------------------
+# Residuals against fitted values: a funnel shape means that the variance
+# depends on the level, and a curve means that the model form is wrong.
+# QQ-plot: points on the line mean approximately normal residuals.
+iwalk(models, \(fit, name) {
+  print(plot(fit, main = name))
+  qqnorm(resid(fit, type = "normalized"), main = name)
+  qqline(resid(fit, type = "normalized"))
+})
+
+# Random intercepts per patient should also be roughly normal
+iwalk(models, \(fit, name) {
+  qqnorm(ranef(fit)[["(Intercept)"]], main = paste("Patient intercepts:", name))
+})
+
+# 2. Numbers to go with the plots --------------------------------------------
+# shapiro_p: normality of the residuals (sensitive with many samples)
+# rho: Spearman correlation between the size of the residuals and the fitted
+#   values; close to 0 means constant variance, and a clearly negative or
+#   positive value means a funnel shape
+check_resid <- \(fit, name) {
+  r <- resid(fit, type = "normalized")
+  f <- fitted(fit)
+  ok <- !is.na(r)
+  tibble(
+    Model = name, n = sum(ok),
+    shapiro_p = shapiro.test(r[ok])$p.value,
+    rho = cor(abs(r[ok]), f[ok], method = "spearman")
+  )
+}
+imap(models, \(fit, name) check_resid(fit, name)) |> list_rbind()
+
+# 3. Number of SGBs: is a log transformation needed? -------------------------
+# Counts often have a variance that grows with the level, which a log
+# transformation fixes. Fit the model on the log scale and compare.
+fit_richness_log <- lme(
+  log(richness) ~ log(baseline_richness) + arm * visit, random = ~ 1 | subject,
+  data = mm_data, na.action = na.exclude
+)
+print(plot(fit_richness_log, main = "Richness, log scale"))
+
+# The estimates are on different scales (counts and log counts), so compare
+# the p-values and the direction, not the size of the estimates.
+bind_rows(
+  mm_overall(fit_richness, "SGBs (linear)", 0),
+  mm_overall(fit_richness_log, "SGBs (log scale)", 2)
+)
+
+# 4. Distance to baseline: does the variance depend on the level? ------------
+# The spread of the residuals falls towards a dissimilarity of 1 (ceiling).
+# Allow the variance to depend on the fitted values and compare.
+fit_distance_var <- lme(
+  distance ~ arm * visit, random = ~ 1 | subject,
+  weights = varExp(form = ~ fitted(.)),
+  data = mm_dist, na.action = na.exclude
+)
+print(plot(fit_distance_var, main = "Distance, variance model"))
+anova(fit_distance, fit_distance_var)   # lower AIC = better fit
+
+bind_rows(
+  mm_overall(fit_distance, "Dissimilarity to baseline", 2),
+  mm_overall(fit_distance_var, "Dissimilarity to baseline (variance model)", 2)
+)
+
+# Conclusions (visual check, 2026-12-09):
+# - Shannon: no funnel or curvature. Three low residuals (about -3 to -2.7),
+# - Richness: no funnel (similar spread from 50 to 300 SGBs) or curvature.
+#   A log transformation is not needed, and the linear model is used.
+# - Distance to baseline: normal QQ-plot, but the spread falls towards 1
+#   and a few fitted values are slightly above 1. The linear model is kept as
+#   the main analysis. The variance model above is a sensitivity analysis.
+```
+
+**Summary of the comparison of FMT and placebo**
+
+After adjustment for the baseline value, the Shannon index and the number of SGBs did not differ between the FMT and placebo groups (Shannon: -0.10, 95% CI -0.54 to 0.35; SGBs: 7, 95% CI -35 to 48), and the difference did not vary significantly between visits. The FMT group changed more from the patient's own baseline sample than the placebo group, with a higher Bray-Curtis dissimilarity to baseline (0.14, 95% CI 0.02 to 0.25, p = 0.020), and the difference was of similar size at all five visits. This was one of three outcomes and was not adjusted for multiple testing, so the p-value is nominal, and the confidence interval is wide. The number of patients is small, so the lack of a difference in alpha diversity does not show that there is none. The results suggest that the composition of the faecal microbiota changed more after FMT than after placebo, without a clear difference in the number of SGBs or the Shannon index.
+
+## Similarity to the donor
+The FMT recipients are compared with their own donor in two ways. First, is a recipient's sample more similar to the recipient's own donor than to the other donors? Second, is a sample more similar to the donor than to the same patient's baseline sample? Both are based on the Bray-Curtis dissimilarity, and differences are analysed with linear mixed models with a random intercept for each patient.
+
+```{r}
+#| label: donor-similarity
+
+stopifnot("Each donor must have one sample" = !anyDuplicated(donor_samples$donor))
+
+n_donors <- n_distinct(donor_samples$donor)
+
+# Distance from each FMT sample to every donor
+donor_dist_all <- fmt_samples |>
+  cross_join(donor_samples |> rename(candidate = donor, candidate_sample = donor_sample)) |>
+  mutate(
+    distance = bc_mat[cbind(sample_id, candidate_sample)],
+    is_own = candidate == donor
+  )
+
+stopifnot(
+  "Every sample must have exactly one own donor" =
+    all(tapply(donor_dist_all$is_own, donor_dist_all$sample_id, sum) == 1)
+)
+
+# Own donor compared with the mean of the other donors (negative = closer to own donor)
+own_vs_other <- donor_dist_all |>
+  group_by(sample_id, subject, arm, visit) |>
+  summarise(
+    own = distance[is_own],
+    other = mean(distance[!is_own]),
+    own_nearest = distance[is_own] <= min(distance[!is_own]),
+    .groups = "drop"
+  ) |>
+  mutate(diff = own - other)
+
+# Distance to the donor compared with distance to the patient's own baseline
+# (negative = closer to the donor)
+donor_vs_baseline <- donor_distance |>
+  select(sample_id, subject, arm, visit, to_donor = distance) |>
+  inner_join(baseline_distance |> select(sample_id, to_baseline = distance), by = "sample_id") |>
+  mutate(diff = to_donor - to_baseline, visit = droplevels(visit))
+
+stopifnot(
+  "Every follow-up sample must be compared" =
+    nrow(donor_vs_baseline) == sum(fmt_samples$visit != "b")
+)
+
+# Mean difference with a 95% confidence interval from a mixed model
+mean_diff <- \(fit, label = NULL, d = 2) {
+  tt <- summary(fit)$tTable
+  ci <- intervals(fit, which = "fixed")$fixed
+  tibble(
+    Visit = if (is.null(label)) sub("^visit", "", rownames(ci)) else label,
+    `Mean difference (95% CI)` = fmt_est(ci[, "est."], ci[, "lower"], ci[, "upper"], d),
+    p = fmt_p(tt[, "p-value"])
+  )
+}
+
+mm_donor_table <- \(data) {
+  follow_up <- data |> filter(visit != "b") |> mutate(visit = droplevels(visit))
+  fit_visit <- lme(diff ~ 0 + visit, random = ~ 1 | subject, data = data, na.action = na.exclude)
+  fit_all <- lme(diff ~ 1, random = ~ 1 | subject, data = follow_up, na.action = na.exclude)
+  bind_rows(mean_diff(fit_visit), mean_diff(fit_all, "Visits 1 to 5"))
+}
+
+# Own donor versus the other donors
+own_vs_other |>
+  group_by(Visit = visit) |>
+  summarise(
+    Samples = n(),
+    `Own donor is nearest` = sum(own_nearest),
+    `Own donor is nearest (%)` = round(100 * mean(own_nearest)),
+    .groups = "drop"
+  ) |>
+  mutate(Visit = as.character(Visit)) |>
+  knitr::kable(caption = "Samples where the recipient's own donor was the most similar donor")
+
+mm_donor_table(own_vs_other) |>
+  knitr::kable(caption = "Dissimilarity to own donor minus mean dissimilarity to the other donors (negative = closer to own donor)")
+
+# Own donor versus own baseline
+mm_donor_table(donor_vs_baseline) |>
+  knitr::kable(caption = "Dissimilarity to the donor minus dissimilarity to own baseline sample (negative = closer to the donor)")
+```
+*Table notes*
+
+The comparison is made for each sample of the FMT recipients. There are `r n_donors` donors, so if the donor had no special role, the own donor would be the nearest donor in about `r round(100 / n_donors)`% of the samples. Baseline is a control: before FMT, the own donor is not expected to be more similar than the other donors. Visit 1 to 5 shows the average over all follow-up samples. The dissimilarity to the donor and to baseline is calculated for the same samples, so the comparison is paired. The p-values are not adjusted for multiple testing.
+
+```{r}
+#| label: donor-similarity-plots
+#| fig-width: 8
+#| fig-height: 4.2
+#| fig-cap: "Dissimilarity to own donor minus mean dissimilarity to the other donors. Values below zero mean that the sample is closer to the recipient's own donor. Each point is a sample."
+#| fig-alt: "Difference in Bray-Curtis dissimilarity between own donor and other donors at baseline and visits 1 to 5 for FMT recipients."
+
+plot_alpha(own_vs_other, "diff", "Own donor minus other donors (Bray-Curtis)", zero_line = TRUE)
+```
+
+```{r}
+#| label: donor-vs-baseline-plot
+#| fig-width: 8
+#| fig-height: 4.2
+#| fig-cap: "Dissimilarity to the donor minus dissimilarity to the patient's own baseline sample. Values below zero mean that the sample is closer to the donor than to baseline. Each point is a sample."
+#| fig-alt: "Difference in Bray-Curtis dissimilarity between the donor and baseline at visits 1 to 5 for FMT recipients."
+
+plot_alpha(donor_vs_baseline, "diff", "Donor minus own baseline (Bray-Curtis)", zero_line = TRUE)
+```
+
+## Donor diversity and the change in the recipients
+Does the diversity of the donor affect how much the diversity of the recipient changes? The Shannon index and number of SGBs of the recipient at follow-up are related to the donor's own value, adjusted for the recipient's baseline value and visit. A random intercept for each donor and for each patient within donor takes into account that the same donor can be given to several patients.
+
+```{r}
+#| label: donor-diversity-effect
+
+donor_alpha <- alpha_div |>
+  filter(sample_group == "Donor") |>
+  select(donor = subject, donor_shannon = shannon, donor_richness = richness)
+
+fmt_change <- alpha_change |>
+  filter(arm == "FMT") |>
+  mutate(donor = donor_received, visit = droplevels(factor(visit))) |>
+  left_join(donor_alpha, by = "donor") |>
+  mutate(
+    donor_shannon_01 = donor_shannon / 0.1,
+    donor_richness_50 = donor_richness / 50
+  )
+
+stopifnot("Every FMT sample must have a donor value" = !anyNA(fmt_change$donor_shannon))
+
+fit_donor_shannon <- lme(
+  shannon ~ baseline_shannon + donor_shannon_01 + visit,
+  random = ~ 1 | donor/subject, data = fmt_change, na.action = na.exclude
+)
+fit_donor_richness <- lme(
+  richness ~ baseline_richness + donor_richness_50 + visit,
+  random = ~ 1 | donor/subject, data = fmt_change, na.action = na.exclude
+)
+
+donor_coef <- \(fit, term, outcome, unit, d) {
+  tt <- summary(fit)$tTable
+  ci <- intervals(fit, which = "fixed")$fixed
+  tibble(
+    Outcome = outcome,
+    `Donor measure` = unit,
+    `Difference in the recipient (95% CI)` =
+      fmt_est(ci[term, "est."], ci[term, "lower"], ci[term, "upper"], d),
+    p = fmt_p(tt[term, "p-value"])
+  )
+}
+
+bind_rows(
+  donor_coef(fit_donor_shannon, "donor_shannon_01", "Shannon index of the recipient",
+             "0.1 higher Shannon index in the donor", 2),
+  donor_coef(fit_donor_richness, "donor_richness_50", "Number of SGBs of the recipient",
+             "50 more SGBs in the donor", 0)
+) |>
+  knitr::kable(caption = "Association between the diversity of the donor and the diversity of the recipient after FMT")
+
+n_donor_patients <- n_distinct(fmt_change$subject)
+n_donor_donors <- n_distinct(fmt_change$donor)
+donor_shannon_range <- range(donor_alpha$donor_shannon)
+```
+
+```{r}
+#| label: donor-diversity-plot
+#| fig-width: 6
+#| fig-height: 4.2
+#| fig-cap: "Shannon index of the donor and the average change in the Shannon index of the recipients from baseline. Each point is a recipient (mean over the follow-up visits)."
+#| fig-alt: "Scatter plot of the donor's Shannon index against the recipient's average change in Shannon index."
+
+fmt_change |>
+  group_by(subject, donor_shannon) |>
+  summarise(mean_change = mean(change_shannon), .groups = "drop") |>
+  ggplot(aes(donor_shannon, mean_change)) +
+  geom_point(colour = arm_colours[["FMT"]], shape = arm_shapes[["FMT"]], size = 2.5) +
+  labs(
+    x = "Shannon index of the donor",
+    y = "Mean change in Shannon index from baseline"
+  ) +
+  theme_chift()
+```
+*Table notes*
+
+The analysis includes `r n_donor_patients` FMT recipients and `r n_donor_donors` donors. The Shannon index of the donors varied little (`r round(donor_shannon_range[1], 2)` to `r round(donor_shannon_range[2], 2)`), so there is little variation to explain the differences between the recipients, and the confidence intervals are wide. The estimates are the difference in the recipient's value for a given difference in the donor's value. The analysis is exploratory.
+
+# Sensitivity analysis
+The main results are repeated without the samples that have a small share of bacteria and archaea in the profile (`r paste(flagged_samples$Sample, collapse = ", ")`; see section 2.4). Patients who no longer have a baseline sample are excluded, as in the main analysis.
+
+```{r}
+#| label: sensitivity-flagged
+
+# Same sample set as the main analysis, without the flagged samples
+alpha_sens <- alpha_div_all |>
+  filter(!low_prokaryote) |>
+  mutate(
+    has_baseline = sample_group == "Donor" |
+      subject %in% subject[sample_group == "Patient" & visit == "b"]
+  ) |>
+  filter(has_baseline)
+
+stopifnot(
+  "All samples must be in the distance matrix" = all(alpha_sens$sample_id %in% rownames(bc_mat)),
+  "The sensitivity set must be smaller than the main set" = nrow(alpha_sens) < nrow(alpha_div)
+)
+
+# The main analyses repeated for one set of samples
+analyse_set <- \(data) {
+  patients <- data |> filter(sample_group == "Patient")
+
+  base <- patients |>
+    filter(visit == "b") |>
+    select(subject, baseline_shannon = shannon, baseline_richness = richness, baseline_id = sample_id)
+
+  follow <- patients |>
+    filter(visit != "b") |>
+    inner_join(base, by = "subject") |>
+    mutate(
+      arm = factor(as.character(arm), levels = c("Placebo", "FMT")),
+      visit = droplevels(factor(visit)),
+      distance = bc_mat[cbind(sample_id, baseline_id)]
+    )
+
+  fit_s <- lme(shannon ~ baseline_shannon + arm * visit, random = ~ 1 | subject,
+               data = follow, na.action = na.exclude)
+  fit_r <- lme(richness ~ baseline_richness + arm * visit, random = ~ 1 | subject,
+               data = follow, na.action = na.exclude)
+  fit_d <- lme(distance ~ arm * visit, random = ~ 1 | subject,
+               data = follow, na.action = na.exclude)
+
+  pick <- \(x) select(x, Outcome, Estimate = `FMT minus placebo (95% CI)`, p)
+
+  # Own donor and donor versus baseline, for the samples in this set
+  own_set <- own_vs_other |>
+    filter(sample_id %in% data$sample_id, subject %in% base$subject) |>
+    mutate(visit = droplevels(visit))
+  donor_set <- donor_vs_baseline |>
+    filter(sample_id %in% data$sample_id, subject %in% base$subject) |>
+    mutate(visit = droplevels(visit))
+
+  pick_donor <- \(x, name) {
+    x |>
+      filter(Visit == "Visits 1 to 5") |>
+      transmute(Outcome = name, Estimate = `Mean difference (95% CI)`, p)
+  }
+
+  list(
+    table = bind_rows(
+      pick(mm_overall(fit_s, "Shannon index, FMT minus placebo", 2)),
+      pick(mm_overall(fit_r, "Number of SGBs, FMT minus placebo", 0)),
+      pick(mm_overall(fit_d, "Dissimilarity to baseline, FMT minus placebo", 2)),
+      pick_donor(mm_donor_table(own_set), "Own donor minus other donors"),
+      pick_donor(mm_donor_table(donor_set), "Donor minus own baseline")
+    ),
+    n_patients = n_distinct(follow$subject),
+    n_samples = nrow(follow)
+  )
+}
+
+res_main <- analyse_set(alpha_div)
+res_sens <- analyse_set(alpha_sens)
+
+# The function must reproduce the main analysis above
+stopifnot(
+  "The function must reproduce the Shannon estimate of the main analysis" =
+    res_main$table$Estimate[1] ==
+      mm_overall(fit_shannon, "Shannon index", 2)$`FMT minus placebo (95% CI)`
+)
+
+res_main$table |>
+  rename(`Main analysis` = Estimate, `p (main)` = p) |>
+  left_join(
+    res_sens$table |> rename(`Without flagged samples` = Estimate, `p (without)` = p),
+    by = "Outcome"
+  ) |>
+  knitr::kable(caption = "Main results with and without the flagged samples")
+```
+*Table notes*
+
+The main analysis includes `r res_main$n_patients` patients (`r res_main$n_samples` follow-up samples), and the analysis without the flagged samples includes `r res_sens$n_patients` patients (`r res_sens$n_samples` follow-up samples). The first three rows are the differences between FMT and placebo averaged over visits 1 to 5, and the last two rows are the average differences in dissimilarity over visits 1 to 5 in the FMT recipients (negative = closer to the donor). The threshold for flagging samples was chosen after inspecting the data, so this analysis shows how much the results depend on a few samples with unusual profiles.
+
+**Summary of the sensitivity analysis**
+
+Excluding the four samples with a small share of bacteria and archaea did not change the results. The estimates were almost identical to the main analysis, and the conclusions were the same: no difference in the Shannon index or number of SGBs between FMT and placebo, a larger dissimilarity to baseline in the FMT group, recipients slightly closer to their own donor than to the other donors, and no difference between the dissimilarity to the donor and to baseline. One FMT recipient (Pt3100-16) was excluded from the sensitivity analysis because the baseline sample was flagged.
+
+
+```{r}
+#| label: export-diversity
+dir.create(derived_dir, showWarnings = FALSE)
+saveRDS(
+  list(alpha = alpha_div, distances = bc_mat),
+  file.path(derived_dir, "diversity_results.rds")
+)
+```
+
+# Session information
+```{r}
+#| label: session-info
+
+sessionInfo()
+```

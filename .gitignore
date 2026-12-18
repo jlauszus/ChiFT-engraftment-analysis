@@ -1,0 +1,39 @@
+# --- Patient and donor data: never on GitHub ---
+# The data are kept outside the repository (see README.md). These rules are a second safety net.
+data/
+data-raw/
+processed_data/
+derived/
+raw_data/
+*.rds
+*.RData
+*.rda
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.docx
+*.pdf
+*.sas7bdat
+*.dta
+*.sav
+
+# --- Rendered reports contain patient-level tables ---
+output/
+*.html
+*_files/
+
+# --- Local settings and secrets ---
+.Renviron
+.env
+*.pem
+
+# --- R, RStudio, Quarto and macOS ---
+.Rhistory
+.RData
+.Rproj.user/
+.quarto/
+.DS_Store
+
+/.quarto/
+**/*.quarto_ipynb

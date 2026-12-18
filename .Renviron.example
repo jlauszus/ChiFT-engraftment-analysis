@@ -1,0 +1,9 @@
+# Copy these two lines into your own ~/.Renviron (usethis::edit_r_environ()) and change the paths.
+# Restart R afterwards. Do not put this file with real paths in the repository.
+
+# Sequencing data (InStrain, MetaPhlAn) and metadata
+CHIFT_DATA_DIR="/path/to/chift/data"
+
+# Clinical and donor registry data, and the processed folder where the reports save their results
+# (outside the repository, access controlled)
+CHIFT_CLINICAL_DIR="/path/to/chift/clinical"

@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite it as below."
+title: "ChiFT engraftment analysis: code for the analysis of donor strain engraftment after faecal microbiota transplantation"
+type: software
+authors:
+  - family-names: "Lauszus"
+    given-names: "Johanne Sloth"
+    # affiliation: "<add your affiliation>"
+    # orcid: "https://orcid.org/<add your ORCID>"
+license: MIT
+version: 0.1.0
+# date-released: "<add the date of the release>"
+# repository-code: "https://github.com/<your-github-username>/ChiFT-engraftment-analysis"
+# doi: "<add the Zenodo DOI when the article is published>"
