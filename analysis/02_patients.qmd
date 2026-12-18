@@ -12,15 +12,9 @@ clean_file <- file.path(clinical_dir, "processed", "data_clean.RData")
 stopifnot("data_clean.RData was not found in CHIFT_CLINICAL_DIR/processed (see the README)" =
             file.exists(clean_file))
 load(clean_file)
+
+# The REDCap export behind data_clean.RData (update this when a new export is used)
 redcap_export <- "ChiFTECRF_DATA_2026-12-17_1245.csv"
-```
-
-# Introduction
-This report describes the clinical characteristics of the patients in the ChiFT mechanistic cohort. The data come from the REDCap export `r redcap_export` after the data cleaner. The tidied data are saved and used in the report on strain engraftment and the recipients.
-
-# Patients and baseline data
-```{r}
-#| label: mechanistic-patients
 
 # The patients in the mechanistic cohort, with arm and donor
 patients <- patient_treatment_mapping |>
@@ -37,9 +31,24 @@ stopifnot(
   "New column names must not clash with data_clean" =
     !any(c("patient", "arm", "donor") %in% names(data_clean))
 )
-
-patients |> count(arm) |> knitr::kable(caption = "Patients in the mechanistic cohort")
 ```
+
+# Introduction
+This report describes the clinical characteristics of the `r nrow(patients)` patients of the ChiFT mechanistic cohort (`r sum(patients$arm == "FMT")` FMT and `r sum(patients$arm == "Placebo")` placebo): the baseline characteristics, treatment, medication, alcohol and antibiotics during follow-up, and the outcomes. It also builds the tidy clinical tables that the report on engraftment and the recipients uses. All analyses are descriptive, the groups are small, and no statistical tests are done.
+
+The clinical data come from the REDCap export `r redcap_export`, which was processed with the data cleaner (a separate script, see the README) into a long-format dataset with one row per patient and REDCap event. The arm and the donor of each patient come from the patient list made in the donor report, as in all the other reports. The strain data are not in REDCap, and are linked to the clinical data by patient id. The tidied data are saved in the processed folder (`CHIFT_CLINICAL_DIR/processed`), which is outside the GitHub repository, because it contains patient data.
+
+# Definitions
+- **Baseline** is the examinations done after inclusion and before the first FMT or placebo treatment, for most patients all on the same day. The first treatment can be given on the same day, after the examinations. Patients were included at an acute decompensation (a few as outpatients).
+- **Visits** are V1 (week 1), V2 (week 4), V3 (month 3), V4 (month 6) and V5 (month 12). Time is counted from the first FMT or placebo treatment.
+- **Treatments**: up to three treatments were given. Patients with two or three treatments are followed with the follow-up visits and included in all analyses. Patients with one treatment are not followed with the visits, only for the primary endpoints.
+- **Medication at baseline** is classified as Yes, No or Unknown, so that a missing answer is not counted as "no". Yes means that the drug is ticked in the baseline registration or in the question about medication before inclusion. No means that the question about medication before inclusion was answered (also "none") and the drug was not ticked. Unknown means that the question was not answered or the answer was not investigated. At the visits, PPI, lactulose, rifaximin, prophylactic antibiotics (ciprofloxacin, other quinolones or other) and beta-blockers are recorded as treatment at the time of the visit.
+- **Antibiotics** at baseline include rifaximin and quinolones, and quinolones include ciprofloxacin given for variceal bleeding. During follow-up, antibiotics for infection are recorded as treatment given since the previous visit (for V1 the time from baseline), whereas prophylactic antibiotics are recorded as treatment at the time of the visit. Rifaximin is long-term treatment for hepatic encephalopathy and is shown separately from other antibiotics.
+- **Alcohol, units per week** is only recorded for patients with alcohol use.
+- **MELD 3.0** is the primary severity score. It is calculated from bilirubin, INR, creatinine, sodium, albumin and sex.
+- **Neutrophil-to-lymphocyte ratio (NLR)** is neutrophils divided by lymphocytes.
+
+# Baseline characteristics
 
 ```{r}
 #| label: clinical-baseline
@@ -50,8 +59,8 @@ ticked <- \(data, cols) {
   map(cols, \(col) as.numeric(data[[col]]) %in% 1) |> reduce(`|`)
 }
 
-# Yes: one of the options is ticked (before admission or during the baseline admission).
-# No: the "before admission" group is answered (any option, including "Nej") and nothing is ticked.
+# Yes: one of the options is ticked (before inclusion or at baseline).
+# No: the "before inclusion" group is answered (any option, including "Nej") and nothing is ticked.
 # Unknown (NA): the group is not answered, which also covers "not investigated".
 drug_flag <- \(data, yes_cols, answered_cols) {
   factor(
@@ -139,7 +148,7 @@ clinical_baseline |>
       age ~ "Age, years",
       sex ~ "Sex",
       bmi ~ "BMI, kg/m²",
-      alcohol_use ~ "Alcohol use before admission",
+      alcohol_use ~ "Alcohol use",
       alcohol_per_week ~ "Alcohol, units per week (last 14 days; only recorded with alcohol use)",
       smoking ~ "Current smoking",
       smoking_per_day ~ "Cigarettes per day (only recorded with current smoking)",
@@ -165,13 +174,34 @@ clinical_baseline |>
   modify_table_body(
     ~ .x |> filter(!(variable %in% c("alcohol_per_week", "smoking_per_day") & row_type == "missing"))
   ) |>
-  bold_labels()
+  bold_labels() |>
+  modify_caption("**Table 1.** Baseline characteristics by treatment arm")
 ```
 
+```{r}
+#| label: baseline-values
+
+med_by_arm <- clinical_baseline |>
+  group_by(arm) |>
+  summarise(
+    leukocytes = median(leukocytes, na.rm = TRUE),
+    crp = median(crp, na.rm = TRUE),
+    .groups = "drop"
+  )
+med_val <- \(var, which_arm) {
+  gtsummary::style_number(med_by_arm[[var]][med_by_arm$arm == which_arm], digits = 1)
+}
+```
+
+**Summary**
+
+The two arms are similar on most baseline variables (Table 1). Leukocytes (median `r med_val("leukocytes", "FMT")` vs `r med_val("leukocytes", "Placebo")` × 10^9/L in the FMT and placebo arms) and CRP (median `r med_val("crp", "FMT")` vs `r med_val("crp", "Placebo")` mg/L) differ most. The differences are described without testing, and with 20 patients per arm they should not be interpreted.
+
 # Follow-up data
-Follow-up data are built from the visit rows (V1 = week 1, V2 = week 4, V3 = month 3, V4 = month 6, V5 = month 12). Time is counted from the first FMT or placebo treatment.
+Follow-up data are built from the treatment rows, the visit rows (V1 to V5) and the end-of-study row.
 
 ## Treatment dates
+
 ```{r}
 #| label: treatment-dates
 
@@ -192,7 +222,7 @@ stopifnot(
   "All patients must have a first treatment date" = !anyNA(fmt_dates$fmt1_date)
 )
 
-fmt_dates |>
+treatment_summary <- fmt_dates |>
   left_join(patients, by = "id") |>
   mutate(
     treatments = (!is.na(fmt1_date)) + (!is.na(fmt2_date)) + (!is.na(fmt3_date)),
@@ -201,16 +231,28 @@ fmt_dates |>
   group_by(arm) |>
   summarise(
     patients = n(),
-    all_three = sum(treatments == 3),
-    one_or_two = sum(treatments < 3),
+    one = sum(treatments == 1),
+    two = sum(treatments == 2),
+    three = sum(treatments == 3),
     median_days_first_to_third = median(days_1_to_3, na.rm = TRUE),
     .groups = "drop"
-  ) |>
-  knitr::kable(caption = "Number of treatments received")
+  )
+
+treatment_summary |>
+  knitr::kable(
+    col.names = c("Arm", "Patients", "One treatment", "Two treatments", "Three treatments",
+                  "Median days from first to third treatment"),
+    caption = "Number of treatments received"
+  )
 ```
 
+**Summary**
+
+`r sum(treatment_summary$three)` of the `r nrow(patients)` patients received three treatments, `r sum(treatment_summary$two)` received two and `r sum(treatment_summary$one)` received one. Patients with one treatment are followed only for the primary endpoints, and not with the follow-up visits. The third treatment was given a median of up to `r max(treatment_summary$median_days_first_to_third)` days after the first.
+
 ## MELD 3.0
-MELD 3.0 is missing at V1 and for about half of the patients at V2–V5 in the data cleaner output, although the components are available. It is therefore calculated here from the components and compared with the cleaner at baseline.
+MELD 3.0 is calculated here from the components at each visit, and not taken from the data cleaner (se open-issues). At baseline the calculation is compared with the value from the data cleaner.
+
 
 ```{r}
 #| label: meld-check
@@ -240,25 +282,25 @@ meld_check <- baseline_rows |>
     difference = own - cleaner
   )
 
-meld_check |>
+meld_summary <- meld_check |>
   summarise(
-    patients = n(),
     both_available = sum(!is.na(cleaner) & !is.na(own)),
     identical = sum(own == cleaner, na.rm = TRUE),
-    within_1_point = sum(abs(difference) <= 1, na.rm = TRUE),
     largest_difference = max(abs(difference), na.rm = TRUE),
     only_own = sum(is.na(cleaner) & !is.na(own)),
     only_cleaner = sum(!is.na(cleaner) & is.na(own))
-  ) |>
-  knitr::kable(caption = "Own MELD 3.0 compared with the data cleaner at baseline")
+  )
 
-meld_check |> filter(abs(difference) >= 1) |> knitr::kable(caption = "Patients with a difference of 1 point or more")
+meld_differences <- meld_check |> filter(abs(difference) >= 1)
+if (nrow(meld_differences) > 0) {
+  knitr::kable(meld_differences, caption = "Patients with a difference of 1 point or more")
+}
 ```
-*Notes*
 
-The calculation uses the published MELD 3.0 formula with the usual limits (bilirubin, INR and creatinine at least 1, creatinine at most 3, sodium 125–137 mmol/L, albumin 1.5–3.5 g/dL). Dialysis is not taken into account. INR is recorded with one decimal in REDCap, which may cause small differences.
+At baseline, the calculated MELD 3.0 is identical to the data cleaner's in `r meld_summary$identical` of the `r meld_summary$both_available` patients where both could be calculated (largest difference `r meld_summary$largest_difference` points), and the calculation gives a value for `r meld_summary$only_own` patients where the data cleaner has none. The calculation uses the published MELD 3.0 formula with the usual limits (bilirubin, INR and creatinine at least 1, creatinine at most 3, sodium 125 to 137 mmol/L, albumin 1.5 to 3.5 g/dL). Dialysis is not taken into account. INR is recorded with one decimal in REDCap, which may cause small differences.
 
 ## Follow-up visits
+
 ```{r}
 #| label: followup-visits
 
@@ -360,8 +402,14 @@ followup |>
     median_faecal_days = median(faecal_days_since_fmt1, na.rm = TRUE),
     .groups = "drop"
   ) |>
-  knitr::kable(caption = "Visit timing relative to the first and the third treatment")
+  knitr::kable(
+    col.names = c("Visit", "Patients", "Median days since first treatment", "Range, days",
+                  "Median days since third treatment", "Faecal samples",
+                  "Median days to faecal sample"),
+    caption = "Visit timing relative to the first and the third treatment"
+  )
 ```
+
 ```{r}
 #| label: followup-alcohol
 
@@ -394,32 +442,43 @@ followup |>
   pivot_wider(names_from = visit, values_from = text, names_prefix = "V") |>
   knitr::kable(caption = "Patients with alcohol use at the visit (yes/answered)")
 ```
-*Notes*
-
-Alcohol use at the visit is registered as yes or no. The average weekly intake in units is only recorded when alcohol use is registered, so it cannot be used to separate no alcohol from low intake.
 
 ```{r}
 #| label: followup-medication
 
+medication_labels <- c(
+  ppi = "Proton pump inhibitor",
+  lactulose = "Lactulose",
+  rifaximin = "Rifaximin",
+  beta_blocker = "Beta-blocker",
+  prophylactic_ab = "Prophylactic antibiotics",
+  infection_ab = "Antibiotics for infection since the last visit",
+  antibiotics_any = "Any antibiotics (including rifaximin)"
+)
+
 followup |>
-  select(visit, ppi, lactulose, rifaximin, prophylactic_ab, infection_ab,
-         antibiotics_any, beta_blocker) |>
+  select(visit, all_of(names(medication_labels))) |>
   pivot_longer(-visit, names_to = "medication", values_to = "status") |>
+  mutate(medication = factor(medication, levels = names(medication_labels),
+                             labels = medication_labels)) |>
   group_by(medication, visit) |>
   summarise(text = paste0(sum(status == "Yes", na.rm = TRUE), "/", sum(!is.na(status))),
             .groups = "drop") |>
   pivot_wider(names_from = visit, values_from = text, names_prefix = "V") |>
+  rename(Medication = medication) |>
   knitr::kable(caption = "Patients on each medication at the visit (yes/answered)")
 ```
-*Notes*
 
-PPI, lactulose, rifaximin, prophylactic antibiotics (ciprofloxacin, other quinolones or other) and beta-blockers are recorded as treatment at the time of the visit. Antibiotics for infection are recorded as treatment given since the last visit, so at V1 they cover the time between baseline and week 1. "Antibiotics (any)" is yes if prophylactic antibiotics, antibiotics for infection or rifaximin were given.
+**Summary**
+
+The number of patients with a visit falls from `r sum(followup$visit == 1)` at V1 to `r sum(followup$visit == 5)` at V5 (see the reasons for end of study below). For alcohol use at the visits, only yes or no is registered. The average weekly intake in units is recorded only when alcohol use is registered, so it cannot be used to separate no alcohol from low intake.
 
 ## Antibiotics before the first FMT
+
 ```{r}
 #| label: baseline-antibiotics
 
-# Start and end date columns for the antibiotics given during the baseline admission
+# Start and end date columns for the antibiotics registered at baseline
 ab_columns <- tribble(
   ~drug, ~start_col, ~end_col,
   "Piperacillin/tazobactam", "tazo_start", "tazo_slut",
@@ -511,13 +570,19 @@ pre_fmt_antibiotics <- pre_fmt_antibiotics |>
 pre_fmt_antibiotics |>
   count(arm, timing, .drop = FALSE) |>
   pivot_wider(names_from = arm, values_from = n, values_fill = 0) |>
-  knitr::kable(caption = "Antibiotics during the baseline admission in relation to the first FMT (rifaximin shown separately)")
+  rename(`Antibiotics in relation to the first FMT` = timing) |>
+  knitr::kable(caption = "Antibiotics at baseline in relation to the first FMT (rifaximin shown separately)")
+
+timing_n <- count(pre_fmt_antibiotics, timing, .drop = FALSE)
+n_timing <- \(x) timing_n$n[timing_n$timing == x]
 ```
-*Notes*
 
-Only antibiotics registered in REDCap are included. Patients' hospital records outside the hospital are not available, so earlier courses may be missing. Antibiotics include ciprofloxacin given for variceal bleeding. Rifaximin is long-term treatment for hepatic encephalopathy and is shown separately: "Rifaximin only" are patients who received rifaximin but no other antibiotic. A course without an end date is counted as ongoing. The report stops if antibiotics are registered without dates, if a course ended more than 7 days before the first FMT, or if the baseline question about antibiotics is not answered.
+**Summary**
 
-## Antibiotics after FMT ##
+At the first FMT, antibiotics were ongoing in `r n_timing("Ongoing at first FMT")` patients and had been stopped 0 to 7 days earlier in `r n_timing("Stopped 0–7 days before")`. `r n_timing("Rifaximin only")` patients had rifaximin but no other antibiotic, and `r n_timing("None registered")` had no antibiotics registered. Only antibiotics registered in REDCap are included. The report stops if antibiotics are registered without dates, if a course ended more than 7 days before the first FMT, or if the baseline question about antibiotics is not answered. A course without an end date is counted as ongoing.
+
+## Antibiotics after FMT
+
 ```{r}
 #| label: followup-antibiotics
 
@@ -606,12 +671,20 @@ ab_followup |>
   pivot_wider(names_from = arm, values_from = c(patients, courses), values_fill = 0) |>
   arrange(desc(patients_FMT + patients_Placebo)) |>
   knitr::kable(caption = "Antibacterial courses during follow-up by class of antibiotic (patients and courses)")
-```
-*Notes*
 
-Antibiotics are counted at the visit where they are registered. Antibiotics for infection cover the time since the previous visit (for V1 the time from baseline), whereas prophylactic antibiotics (ciprofloxacin, other quinolones or other) are recorded as treatment at the time of the visit. Rifaximin is not included. Antibiotics before the baseline admission are shown in the table above. The classes of antibiotics were taken from the free text about antibiotics, which was coded by hand into one row per course (`antibiotics_followup.csv`, see the README). Courses without a named drug, antifungal and antiviral drugs and topical treatment are not counted as antibacterial. The report stops if a visit has free text that is not yet coded.
+n_ab_patients <- ab_followup |>
+  filter(antibacterial) |>
+  summarise(n = n_distinct(id)) |>
+  pull(n)
+n_ab_courses <- sum(ab_followup$antibacterial)
+```
+
+**Summary**
+
+During follow-up, `r n_ab_courses` antibacterial courses were coded in `r n_ab_patients` patients, in addition to the antibiotics registered at the visits (tick boxes in REDCap). Antibiotics are counted at the visit where they are registered, and rifaximin is not included. The classes of antibiotics were taken from the free text about antibiotics, which was coded by hand into one row per course (`antibiotics_followup.csv`, see the README). Courses without a named drug, antifungal and antiviral drugs and topical treatment are not counted as antibacterial. The report stops if a visit has free text that is not yet coded.
 
 ## Outcomes
+
 ```{r}
 #| label: outcomes
 
@@ -646,14 +719,9 @@ end_rows <- end_rows |>
     )
   )
 
-corrected_end <- end_rows |>
-  filter(follow_up_end != end_date) |>
-  left_join(patients |> select(id, patient), by = "id") |>
-  transmute(patient, end_date, death_date)
-if (nrow(corrected_end) > 0) {
-  knitr::kable(corrected_end,
-               caption = "Patients where the end date was after the date of death (the date of death is used)")
-}
+# Patients where the end of study was registered after the date of death (the date of death is used).
+# The patients can be listed with: end_rows |> filter(follow_up_end != end_date)
+n_corrected_end <- sum(end_rows$follow_up_end != end_rows$end_date, na.rm = TRUE)
 
 # All dates of decompensation, TIPS, liver transplantation and HCC (visits and end of study)
 event_levels <- c("Decompensation", "TIPS", "Liver transplantation", "HCC")
@@ -705,20 +773,36 @@ outcomes |>
                                     days_to_first_ltx) < 0, na.rm = TRUE),
     .groups = "drop"
   ) |>
-  knitr::kable(caption = "Patients with an event during follow-up")
+  knitr::kable(
+    col.names = c("Arm", "Patients", "Died", "Decompensation", "TIPS", "Liver transplantation",
+                  "HCC", "Median follow-up, days", "Events before the first treatment"),
+    caption = "Patients with an event during follow-up"
+  )
 
 outcomes |>
   count(arm, end_reason) |>
+  pivot_wider(names_from = end_reason, values_from = n, values_fill = 0) |>
+  rename(Arm = arm) |>
   knitr::kable(caption = "Reason for end of study")
 ```
-*Notes*
 
-Dates of decompensation are the date of the first hospital contact for acute decompensation since the previous visit. The index admission is not counted, but the new episodes may have occurred during the admission in which the patient was included. Infection is only counted when it led to, or was part of, a hospital contact. Time is counted from the first FMT or placebo treatment. Follow-up ends at the end-of-study date, or at the date of death if the end of study was registered after the patient died.
+**Summary**
+
+`r sum(outcomes$died)` of the `r nrow(outcomes)` patients died during follow-up (`r sum(outcomes$died & outcomes$arm == "FMT")` FMT and `r sum(outcomes$died & outcomes$arm == "Placebo")` placebo), and `r sum(!is.na(outcomes$first_decompensation))` had at least one decompensation. Dates of decompensation are the date of the first hospital contact for acute decompensation since the previous visit. The decompensation that led to inclusion is not counted. An infection is only counted as a decompensation if liver parameters were affected. Follow-up ends at the end-of-study date, or at the date of death if the end of study was registered after the patient died, which was the case for `r n_corrected_end` patients.
+
+# Limitations
+- The groups are small and the analyses are descriptive, so differences between the arms should not be interpreted.
+- Only antibiotics registered in REDCap are included. Courses outside the hospital are not available, so earlier courses may be missing, and the classes of antibiotics during follow-up depend on the hand-coded free text.
+- Values that could not be read as numbers (for example decimal commas or typing errors in the REDCap fields) are treated as missing, and no imputation is done. At baseline this concerns `r sum(is.na(clinical_baseline$meld3))` patient for MELD 3.0 and albumin and `r sum(is.na(clinical_baseline$nlr))` patient for NLR.
+- Dialysis is not taken into account in MELD 3.0.
+
+# Saving the results
+The tidy tables are saved for the report on engraftment and the recipients.
+
 
 ```{r}
 #| label: export-tidy
 
-# Saved for the report on strain engraftment and the recipients
 dir.create(derived_dir, showWarnings = FALSE)
 data_clean_tidy <- list(
   baseline = clinical_baseline,
@@ -732,40 +816,6 @@ data_clean_tidy <- list(
 )
 saveRDS(data_clean_tidy, file.path(derived_dir, "data_clean_tidy.rds"))
 ```
-
-# Data sources and definitions
-```{r}
-#| label: description-values
-
-med_by_arm <- clinical_baseline |>
-  group_by(arm) |>
-  summarise(
-    leukocytes = median(leukocytes, na.rm = TRUE),
-    crp = median(crp, na.rm = TRUE),
-    .groups = "drop"
-  )
-med_val <- \(var, which_arm) {
-  gtsummary::style_number(med_by_arm[[var]][med_by_arm$arm == which_arm], digits = 1)
-}
-```
-
-## Data sources
-The clinical data come from the REDCap export `r redcap_export`, which was processed with the data cleaner (a separate script, see the README) into a long-format dataset with one row per patient and REDCap event. This report selects the `r nrow(patients)` patients of the mechanistic cohort and builds one tidy table with baseline characteristics, one with follow-up data (medication, laboratory values, infections and antibiotics) and one with outcomes. The strain data in the report on strain tracking are not read from REDCap. They come from the inStrain output and `chift_metadata.csv`. The two sources are linked by patient ID. The arm (FMT or placebo) and the donor of each patient come from the same patient list (`patient_treatment_mapping` in `R/setup.R`) in all reports, so they are identical across the reports. The REDCap export used here may therefore be a different extraction than the metadata file used for strain tracking, and the two should be updated together.
-
-## Baseline characteristics
-Baseline values are taken from the baseline event (the admission in which the patient was included, before FMT or placebo). The two groups are similar on most baseline variables (Table 1). Leukocytes were lower in the FMT group (median `r med_val("leukocytes", "FMT")` vs `r med_val("leukocytes", "Placebo")` × 10^9/L) and CRP was higher (median `r med_val("crp", "FMT")` vs `r med_val("crp", "Placebo")` mg/L). These differences are described without testing, and with 20 patients per group they should not be interpreted.
-
-## Definitions
-- **MELD 3.0** is the primary severity score. It is calculated from bilirubin, INR, creatinine, sodium, albumin and sex at baseline and at each follow-up visit. At baseline the calculation gives the same values as the data cleaner.
-- **Medication** is classified as Yes, No or Unknown. Yes means that the drug was ticked before the admission or during the baseline admission. No means that the question about the time before the admission was answered without the drug. Unknown means that the question was not answered or the answer was not investigated. Antibiotics include rifaximin and quinolones, and quinolones include ciprofloxacin given for variceal bleeding.
-- **Alcohol, units per week** is only recorded for patients with alcohol use.
-- **Neutrophil-to-lymphocyte ratio (NLR)** is neutrophils divided by lymphocytes.
-
-## Missing data
-Values that could not be read as numbers (for example decimal commas or typing errors in the REDCap fields) are treated as missing. At baseline this concerns `r sum(is.na(clinical_baseline$meld3))` patient for MELD 3.0 and albumin and `r sum(is.na(clinical_baseline$nlr))` patient for NLR. No imputation is done.
-
-## Data handling
-The tidied data are saved as `data_clean_tidy.rds` in the processed folder (`CHIFT_CLINICAL_DIR/processed`), which is outside the GitHub repository, because it contains patient data. Only the code is shared.
 
 # Session information
 ```{r}

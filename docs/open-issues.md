@@ -1,6 +1,6 @@
 # Open issues
 
-Things that must be checked, decided or updated before the results are final.
+Things that must be checked, decided or updated before the results are final. Tick a box when it is done. Do not write patient-level data in this file (it is public): refer to the item in general terms, and keep the details in the local notes.
 
 ## Waiting for the final data
 
@@ -14,6 +14,11 @@ Things that must be checked, decided or updated before the results are final.
 - [ ] Two recipients have fewer tap numbers registered than FMT treatments given in REDCap. The missing tap number is assumed to be the same as for the previous dose, and for one recipient the sequenced donation is assumed. Find the tap numbers and correct them in the linking file `ChiFT_donorkobling.xlsx`.
 - [ ] One donation date in the linking file has a typing error (a dot instead of a dash). The code corrects it automatically, but the date should be corrected in the source file.
 - [ ] Check that the sequenced donation of each donor is the correct tap number in the linking file.
+
+## Data cleaner
+
+- [ ] MELD 3.0 from the data cleaner is incomplete at the visits and possibly wrong. The reports calculate MELD 3.0 from the components (`02_patients`). Find the error in the cleaner and correct it, then compare the cleaner's values with the calculated ones at all visits (at baseline they are identical for all patients where both could be calculated).
+- [ ] Consider using the calculated MELD 3.0 at baseline too, so that baseline and follow-up use the same calculation.
 
 ## Analysis decisions
 
