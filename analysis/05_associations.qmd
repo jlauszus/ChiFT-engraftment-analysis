@@ -58,13 +58,15 @@ engraftment_by_patient <- candidate_visits |>
     .groups = "drop"
   )
 
-# FMT recipients with a baseline sample and at least one follow-up sample in the diversity data
+# FMT recipients with a baseline sample and at least one follow-up sample in the diversity data,
+# who can also be assessed in the strain data (baseline and follow-up faecal sample)
 recipient_ids <- alpha_div |>
   filter(sample_group == "Patient", arm == "FMT") |>
   group_by(subject) |>
   filter(any(visit == "b"), any(visit != "b")) |>
   pull(subject) |>
-  unique()
+  unique() |>
+  intersect(visit_level$patient)
 
 stopifnot(
   "All patients with candidates must be assessable recipients" =
@@ -75,7 +77,7 @@ n_pairs <- nrow(candidate_visits)
 n_strains <- nrow(distinct(candidate_visits, genome, cluster))
 ```
 
-The strain tracking report found `r n_pairs` recipient-strain pairs (`r n_strains` distinct strains) in `r nrow(engraftment_by_patient)` of `r length(recipient_ids)` recipients with a baseline sample and at least one follow-up sample. The recipients are the FMT patients with a baseline and at least one later faecal sample.
+The strain tracking report found `r n_pairs` recipient-strain pairs (`r n_strains` distinct strains) in `r nrow(engraftment_by_patient)` of `r length(recipient_ids)` recipients with a baseline sample and at least one follow-up sample. The recipients are the FMT patients with a baseline and at least one later faecal sample, both in the diversity data and in the strain data.
 
 ## When does engraftment start, and how long does it last?
 ```{r}
@@ -85,7 +87,7 @@ visit_levels <- paste0("v", 1:5)
 
 # Faecal samples in the strain data for each recipient and follow-up visit
 instrain_samples <- read_tsv(
-  file.path(data_dir, "InStrain", "Outdated_results/final_comparison_strain_clusters.tsv"),
+  file.path(data_dir, "InStrain", "final_comparison_strain_taxonomy_RA.tsv"),
   col_select = sample, show_col_types = FALSE
 ) |>
   distinct()
@@ -564,10 +566,22 @@ Until now the recipient was the unit of analysis. Here each donor strain in each
 #| label: transfer-pairs
 
 strain_clusters <- read_tsv(
-  file.path(data_dir, "InStrain", "Outdated_results/final_comparison_strain_clusters.tsv"),
+  file.path(data_dir, "InStrain", "final_comparison_strain_taxonomy_RA.tsv"),
   show_col_types = FALSE
 ) |>
   filter(!str_detect(sample, regex("spyt", ignore_case = TRUE)))
+
+# One taxonomy per genome. The GTDB rank prefixes (d__, p__, ...) and empty ranks are removed
+tax <- strain_clusters |>
+  distinct(genome, taxonomy) |>
+  mutate(
+    taxonomy = taxonomy |>
+      str_replace_all("(^|;)[a-z]__", "\\1") |>
+      str_remove(";+$")
+  )
+
+# The taxonomy is joined back later, so it is removed here to avoid duplicate columns
+strain_clusters <- select(strain_clusters, -taxonomy)
 
 # All strains found in each donor's sample
 donor_strains <- strain_clusters |>
@@ -665,11 +679,6 @@ Pairs are the number of recipients of the donor multiplied by the number of stra
 #| label: transfer-variables
 
 # Characteristics of the donor strains
-
-tax <- read_tsv(
-  file.path(data_dir, "InStrain", "Outdated_results/N538_genome_to_tax_map.tsv"),
-  show_col_types = FALSE
-)
 
 stopifnot("One taxonomy row per genome" = !anyDuplicated(tax$genome))
 

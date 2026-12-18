@@ -51,7 +51,10 @@ Things that must be checked, decided or updated before the results are final. Ti
 ## Diversity analyses (`04_diversity`)
 
 - [ ] Add the MetaPhlAn version and database to the introduction of the report.
-- [ ] Update the paths to the MetaPhlAn and InStrain files when the final data are available (the InStrain sample list is read from `Outdated_results/`).
+- [ ] Update the paths to the MetaPhlAn files when the final data are available.
+- [ ] The genome names in the comparison file end in `.fa`, those in the strain file do not. The extension is removed when the comparison file is read (03). Check that the final data use the same names, so this step can be removed.
+- [ ] In the new data one FMT recipient has a baseline faecal sample in MetaPhlAn but not in the strain data (only a baseline saliva sample), so she cannot be assessed for engraftment and is left out of the association analyses (05). Check whether the baseline faecal sample is missing from the InStrain run, and whether the recipient can be included in the diversity analyses alone.
+- [ ] Read counts and relative abundance per strain cluster (`filtered_read_pair_count`, `RA_per_genome`) are given per cluster and not per strain: rows from the same cluster in the same sample share the value and must not be summed. Decide whether they are used in the analyses.
 - [ ] Decide whether the model checks of the mixed models (currently a hidden chunk) should be reported in the supplement.
 - [ ] Check the assumption that missing visits are unrelated to the outcome (for example by comparing the baseline values of patients with and without follow-up samples).
 - [ ] Agree the criterion for weak samples in the sensitivity analysis with the bioinformatician (the current threshold of 60% bacteria and archaea was chosen after inspecting the data).

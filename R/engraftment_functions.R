@@ -203,11 +203,11 @@ print_donor_section <- function(res, heading = "##") {
 
     if (nrow(persistence) > 0) {
       cat(knitr::kable(
-        persistence, format = "pipe",
+        persistence,
+        format = "pipe",
         caption = paste0("Persistence of shared combinations in patient ", p_id)
       ), sep = "\n")
       cat("\n\n")
     }
   }
 }
-

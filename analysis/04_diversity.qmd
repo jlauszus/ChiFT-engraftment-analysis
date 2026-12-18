@@ -68,7 +68,7 @@ The taxa are SGBs and, in addition, a small number of archaeal and eukaryotic ta
 sample_table_metaphlan <- make_sample_table(sample_names(metaphlan), patient_info)
 
 instrain_samples <- read_tsv(
-  file.path(data_dir, "InStrain", "Outdated_results/final_comparison_strain_clusters.tsv"),
+  file.path(data_dir, "InStrain", "final_comparison_strain_taxonomy_RA.tsv"),
   col_select = sample, show_col_types = FALSE
 ) |>
   distinct()

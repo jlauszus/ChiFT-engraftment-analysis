@@ -1,4 +1,3 @@
-
 # Helper functions shared by all ChiFT-engraftment reports
 
 # Split a sample name into group, material, subject (patient or donor) and visit.
@@ -92,7 +91,7 @@ compare_sample_sets <- function(a, b, label_a = "A", label_b = "B") {
 # --- Colours and plot theme shared by all reports ---
 # Blue = FMT, orange = placebo, grey = donors (a reference, not a group)
 arm_colours <- c(FMT = "#257de0", Placebo = "#f47230", Donor = "#666666")
-arm_shapes  <- c(FMT = 16, Placebo = 17, Donor = 15)
+arm_shapes <- c(FMT = 16, Placebo = 17, Donor = 15)
 visit_labels <- c(b = "Baseline", v1 = "v1", v2 = "v2", v3 = "v3", v4 = "v4", v5 = "v5")
 
 theme_chift <- function(base_size = 11) {
@@ -118,13 +117,19 @@ plot_alpha <- function(data, y, ylab, donor_values = NULL, zero_line = FALSE) {
 
   if (!is.null(donor_values)) {
     p <- p +
-      annotate("rect", xmin = -Inf, xmax = Inf,
-               ymin = min(donor_values), ymax = max(donor_values),
-               fill = "#666666", alpha = 0.10) +
-      geom_hline(yintercept = median(donor_values), colour = "#666666",
-                 linetype = "dashed", linewidth = 0.4) +
-      annotate("text", x = Inf, y = max(donor_values), label = "Donors: range and median",
-               hjust = 1.05, vjust = -0.6, size = 3, colour = "#666666")
+      annotate("rect",
+        xmin = -Inf, xmax = Inf,
+        ymin = min(donor_values), ymax = max(donor_values),
+        fill = "#666666", alpha = 0.10
+      ) +
+      geom_hline(
+        yintercept = median(donor_values), colour = "#666666",
+        linetype = "dashed", linewidth = 0.4
+      ) +
+      annotate("text",
+        x = Inf, y = max(donor_values), label = "Donors: range and median",
+        hjust = 1.05, vjust = -0.6, size = 3, colour = "#666666"
+      )
   }
   if (zero_line) p <- p + geom_hline(yintercept = 0, colour = "#c2c2c2", linewidth = 0.4)
 
@@ -143,4 +148,3 @@ plot_alpha <- function(data, y, ylab, donor_values = NULL, zero_line = FALSE) {
     labs(x = NULL, y = ylab) +
     theme_chift()
 }
-

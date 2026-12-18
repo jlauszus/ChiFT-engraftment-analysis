@@ -5,10 +5,21 @@ author: Johanne Sloth Lauszus
 ```{r setup}
 source(here::here("R/setup.R"))
 
-final_comparison_strain_clusters <- read_tsv(file.path(data_dir, "InStrain", "Outdated_results/final_comparison_strain_clusters.tsv"))
-final_comparison_genomeWide_compare <- read_tsv(file.path(data_dir, "InStrain", "Outdated_results/final_comparison_genomeWide_compare.tsv"))
+# The strain file also holds the GTDB taxonomy and the read counts per strain cluster
+final_comparison_strain_clusters <- read_tsv(file.path(data_dir, "InStrain", "final_comparison_strain_taxonomy_RA.tsv"))
+final_comparison_genomeWide_compare <- read_tsv(file.path(data_dir, "InStrain", "final_comparison_genomeWide_compare.tsv")) |>
+  # The comparison file names the genomes with the file extension .fa, the strain file without
+  mutate(genome = str_remove(genome, "\\.fa$"))
 chift_metadata <- read_csv2(file.path(data_dir, "metadata", "chift_metadata.csv"))
-genome_to_tax <- read_tsv(file.path(data_dir, "InStrain", "Outdated_results/N538_genome_to_tax_map.tsv"))
+
+# One taxonomy per genome. The GTDB rank prefixes (d__, p__, ...) and empty ranks are removed
+genome_to_tax <- final_comparison_strain_clusters |>
+  distinct(genome, taxonomy) |>
+  mutate(
+    taxonomy = taxonomy |>
+      str_replace_all("(^|;)[a-z]__", "\\1") |>
+      str_remove(";+$")
+  )
 ```
 
 # Introduction
@@ -1821,7 +1832,8 @@ stopifnot(
     all(fmt_patients$n_counts == 1),
   "Detections per visit must agree with the number of candidate-visit pairs" =
     sum(visit_summary$detected[visit_summary$group == "FMT recipient, own donor"]) ==
-      sum(eng$candidates$n_post_fmt_visits[eng$candidates$engraftment_candidate]),
+      sum(eng$candidates$n_post_fmt_visits[eng$candidates$engraftment_candidate &
+        eng$candidates$patient %in% assessable]),
   "Detections in the controls must agree with the negative-control matches" =
     sum(visit_summary$detected[visit_summary$group != "FMT recipient, own donor"]) ==
       sum(control_matches$n_post_fmt_visits)
@@ -2116,7 +2128,7 @@ candidate_ani <- donor_candidates |>
 
 # Automated checks (the report stops if one fails)
 n_candidate_visits <- eng$candidates |>
-  filter(engraftment_candidate) |>
+  filter(engraftment_candidate, patient %in% assessable) |>
   pull(n_post_fmt_visits) |>
   sum()
 
@@ -2502,7 +2514,7 @@ The candidates were compared in `r nrow(candidate_ani)` pairs of the donor sampl
 # Taxonomy of the genomes and donor strains
 The genomes in the strain data are described by their taxonomy, and the taxonomy is then used to describe which bacterial groups the transferred donor strains belong to. The taxonomy is assigned to the genome and not to the strain, so all strain clusters of a genome share the same classification.
 ## Genome taxonomy
-To describe which bacteria the genomes in the strain data represent, each genome was assigned a taxonomy from the genome-to-taxonomy file. 
+To describe which bacteria the genomes in the strain data represent, each genome was assigned the GTDB taxonomy given in the strain data. 
 ```{r}
 #| label: taxonomy
 ranks <- c("domain", "phylum", "class", "order", "family", "genus", "species")
@@ -2570,7 +2582,7 @@ strain_taxonomy |>
 ```
 *Table notes*
 
-Only the genomes present in the strain data are shown; the taxonomy file contains additional genomes. Genomes that are not classified at a rank are counted as unclassified at that rank. The genome-to-taxonomy file contains genomes assembled from faecal samples, saliva samples and controls, and the sample type in the genome name refers to the sample the genome was assembled from, not to where it is detected. The candidate strains are the distinct strain clusters (genome and cluster number) detected in a recipient after FMT, but not at baseline. They are classified as well as the genomes in general, so the comparison of bacterial groups is limited to phylum and family level.
+Genomes that are not classified at a rank are counted as unclassified at that rank. The reference collection contains genomes assembled from faecal samples, saliva samples and controls, and the sample type in the genome name refers to the sample the genome was assembled from, not to where it is detected. The candidate strains are the distinct strain clusters (genome and cluster number) detected in a recipient after FMT, but not at baseline. They are classified as well as the genomes in general, so the comparison of bacterial groups is limited to phylum and family level.
 
 ## Bacteria engrafted from donor to recipient
 To describe which bacterial groups the donor-derived strains belong to, each donor strain is classified by the taxonomy of its genome. A donor strain is called transferred if it was detected in at least one of the donor's recipients after FMT (a donor-derived strain). The share of transferred strains is compared between phyla and families, to see whether some groups are over- or under-represented among the transferred strains. The comparison is descriptive and does not account for differences in abundance or detectability between groups.
@@ -2787,7 +2799,11 @@ limit_numbers <- list(
 ```{r}
 #| label: export-candidates
 dir.create(derived_dir, showWarnings = FALSE)
-saveRDS(eng$candidates, file.path(derived_dir, "candidates.rds"))
+# Only recipients that can be assessed (baseline and later faecal sample) are saved
+saveRDS(
+  eng$candidates |> filter(patient %in% assessable),
+  file.path(derived_dir, "candidates.rds")
+)
 saveRDS(visit_level, file.path(derived_dir, "visit_level.rds"))
 ```
 
