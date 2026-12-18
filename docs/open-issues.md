@@ -44,6 +44,14 @@ Things that must be checked, decided or updated before the results are final. Ti
 - [ ] Decide whether the model checks of the mixed models (currently a hidden chunk) should be reported in the supplement.
 - [ ] Check the assumption that missing visits are unrelated to the outcome (for example by comparing the baseline values of patients with and without follow-up samples).
 
+## Association analyses (`05_associations`)
+
+- [ ] Describe how large a share of the community is donor-derived. This needs the abundance of the strains, which is not available yet.
+- [ ] Decide whether rifaximin counts as an antibiotic in the main analysis (`count_rifaximin` in the section on antibiotics and alcohol; the comment in the code and the current value should agree).
+- [ ] Read the interpretation sentences in the summaries again when the final data are available. The numbers update automatically, but statements such as "not clearly related" or "higher" are partly typed.
+- [ ] Decide with the bioinformatician how to handle strains whose reference genome was assembled from the recipient's own sample or the donor's own sample (they are shown separately and left out of the comparisons of phyla).
+- [ ] Complete the donor linking file, so that no tap numbers have to be assumed.
+
 ## Numbers typed in the text
 
 Some sentences in the reports contain numbers or patient numbers written by hand and not computed. They must be checked against the final data, or replaced by inline R.
