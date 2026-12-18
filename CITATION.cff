@@ -5,10 +5,10 @@ type: software
 authors:
   - family-names: "Lauszus"
     given-names: "Johanne Sloth"
-    # affiliation: "<add your affiliation>"
-    # orcid: "https://orcid.org/<add your ORCID>"
+    # affiliation: "Department of Hepatology and Gastroenterology, Aarhus University Hospital, and Department of Clinical Medicine, Aarhus University"
+    # orcid: "https://orcid.org/0009-0004-7155-2395"
 license: MIT
 version: 0.1.0
-# date-released: "<add the date of the release>"
-# repository-code: "https://github.com/<your-github-username>/ChiFT-engraftment-analysis"
-# doi: "<add the Zenodo DOI when the article is published>"
+repository-code: "https://github.com/jlauszus/ChiFT-engraftment-analysis"
+# date-released: 
+# doi: 
