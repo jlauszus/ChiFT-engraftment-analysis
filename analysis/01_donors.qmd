@@ -5,7 +5,6 @@ author: Johanne Sloth Lauszus
 
 ```{r setup}
 source(here::here("R/paths.R"))
-library(gtsummary)
 library(readxl)
 
 # Donor registry files (clinical folder, outside the repository)
@@ -22,22 +21,28 @@ donor_treatment <- read_excel(file.path(data_dir, "metadata", "ChiFTn40_17032026
 ```
 
 # Introduction
-This report combines the donor registry files (consent, donations and questionnaire) into one table with one row per donor, and links each patient to the donor and the donation(s) received. The results are saved in the processed folder and used by all the other reports. The report must be rendered first.
+This report prepares the donor data used by all the other reports. It combines the donor registry files (consent, donations and questionnaire) into one table with one row per donor, links each patient to the treatment, the donor and the donations received, and saves the results in the processed folder (`CHIFT_CLINICAL_DIR/processed`, outside the repository). The report must be rendered first, because the other reports read these files.
 
-# Tidying data and creating one dataset
+The files saved are:
+
+- `donor_data_simple.rds`: one row per donor, without identifiers (age at the questionnaire instead of the birth date).
+- `patient_treatment_mapping.rds`: one row per patient, with treatment arm, donor and tap numbers.
+- `donations_received.rds`: one row per FMT patient and dose, with the tap number and date of the donation and whether it is the donation that was sequenced.
+
+# Donor registry data
+The three registry files are combined by the encrypted donor identifier, which is not shown or saved.
+
 ```{r}
-# All regions are RegionM, all tappested are Skejby, and all donor_participant are 1, so these can be left out
-donor_data_donations |>
-  count(region, sort = TRUE)
+#| label: donor-registry
 
-donor_data_donations |>
-  count(tappested, sort = TRUE)
+# These columns have one value only, so they can be left out
+stopifnot(
+  "All donations should be from the same region" = n_distinct(donor_data_donations$region) == 1,
+  "All donations should be from the same donation site" = n_distinct(donor_data_donations$tappested) == 1,
+  "All donors should be participants" = all(donor_data_questionnaire$donor_participant == 1)
+)
 
-donor_data_questionnaire |>
-  count(donor_participant, sort = TRUE)
-
-
-# Merging donations to one donor per row
+# One row per donor, with the donations in separate columns
 donor_data_donations_wide <- donor_data_donations |>
   arrange(cpr_enc, donation_date, donation_time, tap_enc) |>
   group_by(cpr_enc) |>
@@ -51,12 +56,11 @@ donor_data_donations_wide <- donor_data_donations |>
       donation_date,
       donation_time,
       donation_type,
-      donation_result,
+      donation_result
     ),
     names_glue = "{.value}_donation_{donation_number}"
   )
 
-# Merging datasets
 donor_data <- donor_data_consent |>
   left_join(
     donor_data_questionnaire |>
@@ -67,57 +71,31 @@ donor_data <- donor_data_consent |>
     donor_data_donations_wide,
     by = "cpr_enc"
   ) |>
-  arrange(chiFT_id) |>
-  relocate(chiFT_id, .before = 1)
-
-# Renaming of columns
-donor_data <- donor_data |>
-  rename(ChiFT_id = chiFT_id)
-donor_data <- donor_data |>
-  rename(questionnaire_submitdate = submitdate)
-
-# Age at the date of the questionnaire (the birth date itself is not kept in the saved data)
-donor_data <- donor_data |>
-  mutate(
-    age_at_questionnaire =
-      as.numeric(questionnaire_submitdate - as.Date(birthdate)) / 365.25
-  )
-```
-
-# Overview of donations
-```{r}
-# Total number of donations
-donor_data |>
-  summarise(
-    total_donations = sum(
-      rowSums(!is.na(across(starts_with("tap_enc_donation_"))))
-    )
-  )
-
-# Donations per donor
-donor_data |>
-  select(ChiFT_id, starts_with("tap_enc_donation_")) |>
-  mutate(
-    n_donations = rowSums(
-      !is.na(across(starts_with("tap_enc_donation_")))
-    )
+  rename(
+    ChiFT_id = chiFT_id,
+    questionnaire_submitdate = submitdate
   ) |>
-  select(ChiFT_id, n_donations) |>
-  arrange(desc(n_donations))
-
-# New variable: number of donations
-donor_data <- donor_data |>
+  arrange(ChiFT_id) |>
+  relocate(ChiFT_id, .before = 1) |>
   mutate(
-    no_of_donations = rowSums(
-      !is.na(across(starts_with("tap_enc_donation_")))
-    )
+    # Age at the date of the questionnaire (the birth date itself is not saved)
+    age_at_questionnaire =
+      as.numeric(questionnaire_submitdate - as.Date(birthdate)) / 365.25,
+    no_of_donations = rowSums(!is.na(across(starts_with("tap_enc_donation_"))))
   )
+
+donor_data |>
+  select(Donor = ChiFT_id, Donations = no_of_donations) |>
+  arrange(desc(Donations)) |>
+  knitr::kable(caption = "Number of donations per donor")
 ```
 
-# A simple dataset without individual donation details
-The identifiers (encrypted CPR number) and the birth date are left out.
+The registry contains `r sum(donor_data$no_of_donations)` donations from `r nrow(donor_data)` donors (`r min(donor_data$no_of_donations)` to `r max(donor_data$no_of_donations)` per donor). All donations are from one region and one donation site.
 
 ```{r}
+#| label: donor-table
+
+# The identifiers (encrypted CPR number) and the birth date are left out
 donor_data_simple <- donor_data |>
   select(
     ChiFT_id,
@@ -136,14 +114,28 @@ donor_data_simple <- donor_data |>
   )
 ```
 
-# Donor data related to the patients
+# Patients, treatment and donors
+The linking file `ChiFT_donorkobling.xlsx` has one row per patient with the donor, the tap numbers (one per dose, up to three) and the donation dates (up to two). It is combined with the treatment file by the randomisation number.
+
 ```{r}
+#| label: patient-mapping
+
 # Keep only patients and select relevant columns
 donor_treatment <- donor_treatment |>
   filter(type == "patient") |>
-  select(id, treatment)
+  select(id, treatment) |>
+  mutate(
+    # The randomisation number is the last number in the patient id
+    rand_id = as.numeric(stringr::str_extract(id, "(?<=-)\\d+$")),
+    # 1 = FMT, 2 = placebo (check against the randomisation coding)
+    treatment_label = case_when(
+      treatment == 1 ~ "FMT",
+      treatment == 2 ~ "Placebo"
+    )
+  ) |>
+  relocate(rand_id, .after = id)
 
-# Tidy the donor id mapping: up to three tap numbers (doses) and up to two donation dates per patient
+# Up to three tap numbers and up to two donation dates per patient
 donor_id_mapping <- donor_id_mapping |>
   separate(
     Tappenummer,
@@ -158,10 +150,7 @@ donor_id_mapping <- donor_id_mapping |>
     sep = "\\s*\\.{2,}\\s*|\\s+(?=\\d{4}-\\d{2}-\\d{2})",
     extra = "drop",
     fill = "right"
-  )
-
-# Renaming columns and removing the empty column
-donor_id_mapping <- donor_id_mapping |>
+  ) |>
   rename(
     rand_id = `Rand. Nr.`,
     initials_pt = `Initialer pt`,
@@ -169,30 +158,10 @@ donor_id_mapping <- donor_id_mapping |>
     chift_donor_id = "ChiFT ID",
     chift_moma = "ChiFT_MOMA"
   ) |>
-  select(-`...6`)
+  select(-`...6`) # an empty column
 
-# Adding the randomisation number to the treatment table to enable merging
-donor_treatment <- donor_treatment |>
-  mutate(
-    rand_id = as.numeric(stringr::str_extract(id, "(?<=-)\\d+$"))
-  ) |>
-  relocate(rand_id, .after = id)
-
-# Dataset connecting patient, treatment, donor and donation
 patient_treatment_mapping <- donor_treatment |>
-  left_join(
-    donor_id_mapping,
-    by = "rand_id"
-  )
-
-patient_treatment_mapping <- patient_treatment_mapping |>
-  mutate(
-    # 1 = FMT, 2 = placebo (check against the randomisation coding)
-    treatment_label = case_when(
-      treatment == 1 ~ "FMT",
-      treatment == 2 ~ "Placebo"
-    )
-  )
+  left_join(donor_id_mapping, by = "rand_id")
 
 stopifnot(
   "One row per patient" = !anyDuplicated(patient_treatment_mapping$id),
@@ -200,16 +169,114 @@ stopifnot(
 )
 
 patient_treatment_mapping |>
-  count(treatment_label) |>
+  count(`Treatment arm` = treatment_label, name = "Patients") |>
   knitr::kable(caption = "Patients by treatment")
 ```
 
-# Saving the results
-The files are saved in the processed folder (`CHIFT_CLINICAL_DIR/processed`, outside the repository) and used by the other reports.
+# Donations received by each patient
+Three donations were prepared for every patient, whatever the number of treatments given. The number of treatments actually given is therefore not known here, but is taken from REDCap in the analyses that need it. This section makes a table with one row per FMT patient and dose, with the tap number and date of the donation.
+
+The donation that was sequenced is the one used as the donor sample in the strain analyses. Its tap number is written on one patient row per donor. A recipient can have received the sequenced donation, or another donation from the same donor.
 
 ```{r}
+#| label: donations-received
+
+fmt_mapping <- patient_treatment_mapping |>
+  filter(treatment_label == "FMT") |>
+  mutate(
+    patient = paste0("Pt", id),
+    Donor = chift_donor_id,
+    taps_registered = rowSums(!is.na(across(starts_with("tappenummer_")))),
+    # No tap number registered: the sequenced tap number on the patient's row is used for the first dose
+    tappenummer_1 = if_else(taps_registered == 0, chift_moma, tappenummer_1),
+    # A missing tap number is assumed to be the same as for the dose before
+    tappenummer_2 = coalesce(tappenummer_2, tappenummer_1),
+    tappenummer_3 = coalesce(tappenummer_3, tappenummer_2)
+  )
+n_fewer_taps <- sum(fmt_mapping$taps_registered < 3)
+
+# The sequenced donation of each donor
+sequenced <- fmt_mapping |>
+  filter(!is.na(chift_moma)) |>
+  distinct(Donor, sequenced_tap = chift_moma)
+
+stopifnot("Each donor must have exactly one sequenced donation" = !anyDuplicated(sequenced$Donor))
+
+# All tap numbers, in the order written (dose 1 is the first)
+all_taps <- fmt_mapping |>
+  select(patient, Donor, taps_registered, starts_with("tappenummer_")) |>
+  pivot_longer(starts_with("tappenummer_"), names_to = "slot", values_to = "tap") |>
+  mutate(slot = as.integer(str_extract(slot, "\\d"))) |>
+  filter(!is.na(tap))
+
+# Donation dates: written in the order of the tap numbers; a dot typed instead of a dash is corrected
+tap_dates <- fmt_mapping |>
+  transmute(
+    patient,
+    dates = map2(dato_1, dato_2, \(a, b) {
+      d <- paste(a, b) |>
+        str_replace_all("(\\d{4}-\\d{2})\\.(\\d{2})", "\\1-\\2") |>
+        str_extract_all("\\d{4}-\\d{2}-\\d{2}")
+      as.Date(d[[1]])
+    })
+  ) |>
+  mutate(k = map(dates, seq_along)) |>
+  unnest(c(dates, k)) |>
+  rename(donation_date = dates)
+
+# One row per patient and distinct tap number, numbered in the order they appear
+tap_table <- all_taps |>
+  distinct(patient, Donor, tap) |>
+  group_by(patient) |>
+  mutate(k = row_number()) |>
+  ungroup() |>
+  left_join(tap_dates, by = c("patient", "k"))
+
+stopifnot("Every tap number must have a donation date" = !anyNA(tap_table$donation_date))
+
+# The date of the sequenced donation of each donor
+sequenced_dates <- tap_table |>
+  inner_join(sequenced, by = c("Donor", "tap" = "sequenced_tap")) |>
+  distinct(Donor, sequenced_date = donation_date)
+
+stopifnot("The sequenced donation must have one date" = !anyDuplicated(sequenced_dates$Donor))
+
+donations_received <- all_taps |>
+  left_join(tap_table |> select(patient, tap, donation_date), by = c("patient", "tap")) |>
+  left_join(sequenced, by = "Donor") |>
+  left_join(sequenced_dates, by = "Donor") |>
+  mutate(
+    is_sequenced = tap == sequenced_tap,
+    days_from_sequenced = as.numeric(donation_date - sequenced_date)
+  ) |>
+  select(patient, Donor, slot, tap, donation_date, is_sequenced, days_from_sequenced, taps_registered)
+
+donations_received |>
+  group_by(Donor) |>
+  summarise(
+    Recipients = n_distinct(patient),
+    `Different donations received` = n_distinct(tap),
+    `Recipients who received the sequenced donation` = n_distinct(patient[is_sequenced]),
+    .groups = "drop"
+  ) |>
+  knitr::kable(caption = "Donations received by the recipients of each donor")
+```
+
+**Summary**
+
+The `r nrow(patient_treatment_mapping)` patients are `r sum(patient_treatment_mapping$treatment_label == "FMT")` FMT recipients and `r sum(patient_treatment_mapping$treatment_label == "Placebo")` placebo patients, and the FMT recipients received donations from `r n_distinct(fmt_mapping$Donor)` donors. `r sum(donations_received$is_sequenced)` of the `r nrow(donations_received)` registered doses are from the sequenced donation.
+
+**Limitations**
+
+For `r n_fewer_taps` of the `r nrow(fmt_mapping)` FMT recipients, fewer than three tap numbers are registered. A missing tap number is assumed to be the same as for the dose before, and for a recipient with no tap number, the sequenced donation is assumed for the first dose. The number of treatments is compared with the tap numbers in the associations report, where the number of assumed tap numbers is stated.
+
+# Saving the results
+```{r}
+#| label: save-results
+
 saveRDS(donor_data_simple, file.path(derived_dir, "donor_data_simple.rds"))
 saveRDS(patient_treatment_mapping, file.path(derived_dir, "patient_treatment_mapping.rds"))
+saveRDS(donations_received, file.path(derived_dir, "donations_received.rds"))
 ```
 
 # Session information
