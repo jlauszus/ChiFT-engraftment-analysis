@@ -36,7 +36,7 @@ The data are in two folders outside the repository. Their locations are given by
 
 Run `usethis::edit_r_environ()`, add the two lines from `.Renviron.example` with your own paths, and restart R. The files that the reports expect in each folder are listed in [`docs/data-requirements.md`](docs/data-requirements.md).
 
-The clinical data come from REDCap and are cleaned with a separate data cleaner, which is not part of this repository. Its output (`data_clean.RData`) is expected in `CHIFT_CLINICAL_DIR/processed/`.
+The clinical data come from REDCap. They are cleaned with a separate data cleaning script that is not part of this repository and not publicly available. The output of that script (`data_clean.RData`) is expected in `CHIFT_CLINICAL_DIR/processed/`.
 
 The data contain patient information and are not public. Access requires approval from the trial. Without the data, the code can be read but not run.
 
