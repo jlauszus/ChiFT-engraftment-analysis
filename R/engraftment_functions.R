@@ -52,7 +52,9 @@ analyse_donor <- function(donor, pairs, clusters,
         patient %in% baseline_patients ~ "Not detected at baseline",
         TRUE ~ "No baseline sample available"
       ),
-      engraftment_candidate = !in_baseline & n_post_fmt_visits > 0
+      # A candidate needs a baseline sample, otherwise every strain would count as new
+      engraftment_candidate = !in_baseline & n_post_fmt_visits > 0 &
+        patient %in% baseline_patients
     )
 
   # One row per recipient (also those without matches)
@@ -157,8 +159,9 @@ print_donor_section <- function(res, heading = "##") {
         `Baseline sample` = if_else(has_baseline, "yes", "no"),
         `Visits in InStrain` = visits_in_instrain,
         `Shared combinations` = n_shared_combinations,
-        `Candidates (not at baseline)` = n_candidates,
-        `Persistent candidates` = n_persistent
+        # Without a baseline sample it cannot be determined which strains were new
+        `Candidates (not at baseline)` = if_else(has_baseline, as.character(n_candidates), "-"),
+        `Persistent candidates` = if_else(has_baseline, as.character(n_persistent), "-")
       ),
     format = "pipe",
     caption = paste0("Shared genome-cluster combinations in recipients of donor ", donor_nr)
@@ -170,12 +173,18 @@ print_donor_section <- function(res, heading = "##") {
     s <- filter(res$patient_summary, patient == p)
 
     cat(heading, "# Donor ", donor_nr, " and patient ", p_id, "\n\n", sep = "")
-    cat(sprintf(
-      "%d shared combinations, of which %d were not detected at baseline and %d were detected at %d or more post-FMT visits. Baseline sample in InStrain: %s. Visits in InStrain: %s.\n\n",
-      s$n_shared_combinations, s$n_candidates, s$n_persistent,
-      res$min_visits_persistent,
-      if_else(s$has_baseline, "yes", "no"), s$visits_in_instrain
-    ))
+    if (s$has_baseline) {
+      cat(sprintf(
+        "%d shared combinations, of which %d were not detected at baseline and %d were detected at %d or more post-FMT visits. Baseline sample in InStrain: yes. Visits in InStrain: %s.\n\n",
+        s$n_shared_combinations, s$n_candidates, s$n_persistent,
+        res$min_visits_persistent, s$visits_in_instrain
+      ))
+    } else {
+      cat(sprintf(
+        "%d shared combinations. There is no baseline sample in InStrain, so it cannot be determined which of them were new after FMT, and no candidates are defined. Visits in InStrain: %s.\n\n",
+        s$n_shared_combinations, s$visits_in_instrain
+      ))
+    }
 
     # Sample availability and shared combinations per visit
     cat(knitr::kable(
@@ -203,11 +212,11 @@ print_donor_section <- function(res, heading = "##") {
 
     if (nrow(persistence) > 0) {
       cat(knitr::kable(
-        persistence,
-        format = "pipe",
+        persistence, format = "pipe",
         caption = paste0("Persistence of shared combinations in patient ", p_id)
       ), sep = "\n")
       cat("\n\n")
     }
   }
 }
+
