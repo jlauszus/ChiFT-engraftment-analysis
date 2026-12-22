@@ -41,7 +41,7 @@ Strain-level similarity is described with two measures from the pairwise compari
 
 ::: {.callout-tip collapse="true"}
 ## Automated integrity checks
-The analyses were checked by automated tests that run every time the report is rendered and stop the rendering if a test fails. The tests confirm that treatment arms and donor assignments are complete and that placebo patients have no donor; that every strain detected after baseline is classified exactly once; that every candidate is present in the donor sample, absent from the recipient's own baseline sample and detected in a post-baseline sample of the recipient; that the step-by-step analysis and the donor-recipient function give identical candidate counts; that the retention and origin tables are based on the same samples; and that the overlaps with the placebo group and with other patients' baseline samples are the same when calculated by an independent method. Further checks confirm that the engraftment rates by visit agree with the candidates and the negative controls, that every donor-recipient pair has a comparison in the genome-wide comparison file, that the numbers in the analysis of requirements agree with the main analysis, and that every genome in the strain data has a taxonomy.
+The analyses were checked by automated tests that run every time the report is rendered and stop the rendering if a test fails. The tests confirm that treatment arms and donor assignments are complete and that placebo patients have no donor; that every strain detected after baseline is classified exactly once; that every candidate is present in the donor sample, absent from the recipient's own baseline sample and detected in a post-baseline sample of the recipient; that the step-by-step analysis and the donor-recipient function give identical candidate counts; that the retention and origin tables are based on the same samples; and that the overlaps with the placebo group and with other patients' baseline samples are the same when calculated by an independent method. Further checks confirm that the engraftment rates by visit agree with the candidates and the control comparisons, that every donor-recipient pair has a comparison in the genome-wide comparison file, that the numbers in the analysis of requirements agree with the main analysis, and that every genome in the strain data has a taxonomy.
 :::
 
 
@@ -452,6 +452,7 @@ samples_redcap <- list(
   n_visits = sum(sample_status$visit_registered),
   n_in_instrain = sum(sample_status$status == status_levels[1]),
   n_not_in_instrain = sum(sample_status$status == status_levels[2]),
+  n_not_in_instrain_baseline = sum(sample_status$status == status_levels[2] & sample_status$visit == "b"),
   n_no_faecal = sum(sample_status$status == status_levels[3] ),
   n_no_visit = sum(sample_status$status == status_levels[4])
 )
@@ -460,7 +461,7 @@ samples_redcap <- list(
 dir.create(derived_dir, showWarnings = FALSE)
 saveRDS(sample_status, file.path(derived_dir, "sample_status.rds"))
 ```
-`r samples_redcap$n_visits` of the `r nrow(sample_status)` possible visits (all patients, baseline and V1 to V5) are registered in REDCap. At `r samples_redcap$n_in_instrain` of them a faecal sample is in InStrain. For `r samples_redcap$n_not_in_instrain` visits a faecal sample is registered in REDCap, but it is not in InStrain, and `r samples_redcap$n_no_faecal` visits have no faecal sample registered. The visits that were not registered (`r samples_redcap$n_no_visit`) include patients who died, dropped out or had not reached the visit.
+`r samples_redcap$n_visits` of the `r nrow(sample_status)` possible visits (all patients, baseline and V1 to V5) are registered in REDCap. At `r samples_redcap$n_in_instrain` of them a faecal sample is in InStrain. For `r samples_redcap$n_not_in_instrain` visits (of which `r samples_redcap$n_not_in_instrain_baseline` at baseline) a faecal sample is registered in REDCap, but it is not in InStrain, and `r samples_redcap$n_no_faecal` visits have no faecal sample registered. The visits that were not registered (`r samples_redcap$n_no_visit`) include patients who died, dropped out or had not reached the visit.
 
 ::: {.callout-note}
 ## Sub-conclusion
@@ -993,7 +994,7 @@ The arms were comparable with respect to drop-out (`r paste(excluded_per_arm$n, 
 :::
 
 # Is the donor-derived signal specific to the donor?
-The candidates could arise from widespread strains, chance matches or contamination. They are therefore tested in three ways: whether they are found in patients who did not receive the donor (background), whether the method also finds "candidates" when a wrong donor is used (negative controls), and how large a share of the available donor strains the recipients carry compared with chance (engraftment rate). 
+The candidates could arise from widespread strains, chance matches or contamination. They are therefore tested in three ways: whether they are found in patients who did not receive the donor (background), whether the method also finds "candidates" when a wrong donor is used (control comparisons), and how large a share of the available donor strains the recipients carry compared with chance (engraftment rate). 
 
 ## Background: Placebo patients and other patients' baseline samples
 A strain that is also found in placebo patients or in other patients' baseline samples is probably part of the general population and is weaker evidence of donor transfer.
@@ -1351,7 +1352,7 @@ transferred_to_all <- donor_candidates |>
 
 `r nrow(many_individuals)` strains were carried by three or more individuals, and `r nrow(many_candidates)` of them were donor-derived candidates. Among the `r sum(included_recipients$n_recipients >= 2)` donors with at least two recipients that could be assessed, `r nrow(transferred_to_all)` donor strains were detected in all recipients of the donor.
 
-## Negative controls: wrong donor and placebo
+## Control comparisons: wrong donor and placebo
 If the method is specific, it should rarely find candidates when recipients are paired with a donor they did not receive, or when placebo patients are paired with any donor.
 ```{r}
 # Patients that can be assessed (baseline + at least one later sample)
@@ -1509,7 +1510,7 @@ control_matches |>
     `of which background strains` = `Background strain`,
     `of which not found in background` = `Not found in background`
   ) |>
-  knitr::kable(caption = "Donor-derived candidates in the negative controls, by origin of the matching strain")
+  knitr::kable(caption = "Donor-derived candidates in the control comparisons, by origin of the matching strain")
 
 
 # --- 3. Table: one row per matching strain ---
@@ -1629,7 +1630,7 @@ control_summary <- list(
 
 Control matches are strains detected after baseline, not in the patient's own baseline sample, but present in the sample from a donor the patient did not receive. Matches that the recipient's own donor also carries are excluded. A match is classified as a background strain if the strain is also detected in baseline samples from other patients or in other placebo patients; otherwise it is classified as not found in the background. In the table of strains, "Patients with the strain in baseline" is the number of patients in whose baseline sample the strain was detected, and "Placebo patients carrying the strain" counts all placebo patients in which the strain was detected, including a placebo patient with a match. For classification, however, a placebo patient is not counted as background for her own match. 
 
-**Summary of the negative controls**
+**Summary of the control comparisons**
 To estimate how often the method identifies donor-derived candidates without a real donor-recipient relationship, the analysis was repeated with FMT recipients paired with donors they did not receive and with placebo patients paired with all donors. Candidates were found in `r control_summary$wrong_with` of `r control_summary$wrong_n` wrong-donor pairs (`r round(100 * control_summary$wrong_with / control_summary$wrong_n)`%) and in `r control_summary$placebo_with` of `r control_summary$placebo_n` placebo pairs (`r round(100 * control_summary$placebo_with / control_summary$placebo_n)`%), compared with `r control_summary$own_with` of `r control_summary$own_n` pairs (`r round(100 * control_summary$own_with / control_summary$own_n)`%) with the correct donor. No control match was detected at more than `r control_summary$max_visits_control` post-FMT `r plural(control_summary$max_visits_control, "visit")`, whereas `r control_summary$own_persistent` of the `r control_summary$own_n` recipients had at least one candidate detected at two or more visits with their own donor.
 
 The `r control_summary$n_matches` control matches were caused by `r control_summary$n_strains` `r plural(control_summary$n_strains, "strain")`. `r control_summary$n_matches_background` matches (`r control_summary$n_strains_background` `r plural(control_summary$n_strains_background, "strain")`) were widespread background strains that were also detected in baseline samples from other patients or in other placebo patients, and these are excluded by the background filter. The remaining `r control_summary$n_matches_unexplained` matches (`r control_summary$n_strains_unexplained` `r plural(control_summary$n_strains_unexplained, "strain")`: `r control_summary$unexplained_strains`) were not found in the background and were detected at no more than `r control_summary$max_visits_unexplained` post-FMT `r plural(control_summary$max_visits_unexplained, "visit")` per patient. Possible explanations include donor strains carried by several donors but detected in only one donor sample, a shared exposure, or contamination. Of the `r control_summary$n_candidates` donor-derived candidate strains, `r control_summary$n_not_specific` were also detected in patients who received another donor or in placebo patients.
@@ -1924,7 +1925,7 @@ spec <- list(
 
 **Summary of the rate by visit**
 
-Among the `r early_text$patients` FMT recipients with a sample at v1 or v2, `r early_text$early_pct`% of the available donor strains were detected at v1-v2 and `r early_text$any_pct`% at any visit, so `r early_text$share_early`% of the donor strains detected at any visit had already been detected at v1-v2. The engraftment rate with the correct donor was `r pct(min(earlier_visits$rate))`-`r pct(max(earlier_visits$rate))`% of the available donor strains at each visit up to `r tail(earlier_visits$visit, 1)`, and `r pct(own_visit$rate[own_visit$visit == last_visit])`% at `r last_visit` (`r own_visit$patients[own_visit$visit == last_visit]` recipients). Each single visit captured about half of the `r pct(pooled_rate(own_group))`% of available donor strains that were detected at any visit, so a donor strain is not necessarily detected at every visit. With wrong donors the rate was at most `r pct(control_visit("FMT recipient, other donors"), 2)`% and in placebo patients at most `r pct(control_visit("Placebo, all donors"), 2)`% at any visit, and all of these detections were caused by the `r control_summary$n_strains` strains described in the negative controls (`r spec$control_strains`). The correct donor therefore had a much higher rate than the controls at all visits. The number of patients differs between visits, and the difference at `r last_visit` may reflect which patients have a sample at that visit.
+Among the `r early_text$patients` FMT recipients with a sample at v1 or v2, `r early_text$early_pct`% of the available donor strains were detected at v1-v2 and `r early_text$any_pct`% at any visit, so `r early_text$share_early`% of the donor strains detected at any visit had already been detected at v1-v2. The engraftment rate with the correct donor was `r pct(min(earlier_visits$rate))`-`r pct(max(earlier_visits$rate))`% of the available donor strains at each visit up to `r tail(earlier_visits$visit, 1)`, and `r pct(own_visit$rate[own_visit$visit == last_visit])`% at `r last_visit` (`r own_visit$patients[own_visit$visit == last_visit]` recipients). Each single visit captured about half of the `r pct(pooled_rate(own_group))`% of available donor strains that were detected at any visit, so a donor strain is not necessarily detected at every visit. With wrong donors the rate was at most `r pct(control_visit("FMT recipient, other donors"), 2)`% and in placebo patients at most `r pct(control_visit("Placebo, all donors"), 2)`% at any visit, and all of these detections were caused by the `r control_summary$n_strains` strains described in the control comparisons (`r spec$control_strains`). The correct donor therefore had a much higher rate than the controls at all visits. The number of patients differs between visits, and the difference at `r last_visit` may reflect which patients have a sample at that visit.
 
 ## Overview of potential engraftment per recipient
 The overview gives the sample availability and the evidence for engraftment in each recipient, after the candidates have been checked against the background (placebo patients and other patients' baseline samples). The number of baseline strains shows how reliable the baseline comparison is.
@@ -2203,7 +2204,7 @@ Each row is a pair of the donor sample and a post-FMT sample from the recipient 
 
 **Summary of the similarity for donor-recipient candidate**
 
-The candidates were compared in `r nrow(candidate_ani)` pairs of the donor sample and a post-FMT recipient sample. None of the comparisons with little data were candidates. The popANI was at least 99.999% in `r sum(candidate_ani$popANI >= 0.99999)` pairs (minimum `r sprintf("%.4f", 100 * min(candidate_ani$popANI))`%), and all pairs rested on at least `r format(min(candidate_ani$compared_bases_count), big.mark = ",")` compared bases and `r round(100 * min(candidate_ani$percent_compared))`% of the genome. conANI was lower: it reached 99.999% in only `r sum(candidate_ani$conANI >= 0.99999)` pairs, and the median number of consensus SNPs was `r median(candidate_ani$consensus_SNPs)`, compared with `r median(candidate_ani$population_SNPs)` population SNPs. The same difference between conANI and popANI is seen in the reference pairs from the same strain cluster (section on the comparison with reference pairs), so it is a general feature of samples within a strain cluster and not specific to donor-recipient pairs. Consensus SNPs, where the most common base differs but the samples share an allele, can arise when a sample contains a mixture of closely related strains or within-strain variation, or from mapping artefacts. The consensus SNPs are not used to infer the relative abundance of the donor strain in the recipient
+The candidates were compared in `r nrow(candidate_ani)` pairs of the donor sample and a post-FMT recipient sample. None of the comparisons with little data were candidates. The popANI was at least 99.999% in `r sum(candidate_ani$popANI >= 0.99999)` pairs (minimum `r sprintf("%.4f", 100 * min(candidate_ani$popANI))`%), and all pairs rested on at least `r format(min(candidate_ani$compared_bases_count), big.mark = ",")` compared bases and `r round(100 * min(candidate_ani$percent_compared))`% of the genome. conANI was lower: it reached 99.999% in only `r sum(candidate_ani$conANI >= 0.99999)` pairs, and the median number of consensus SNPs was `r median(candidate_ani$consensus_SNPs)`, compared with `r median(candidate_ani$population_SNPs)` population SNPs. The same difference between conANI and popANI is seen in the reference pairs from the same strain cluster (section on the comparison with reference pairs), so it is a general feature of samples within a strain cluster and not specific to donor-recipient pairs. Consensus SNPs, where the most common base differs but the samples share an allele, can arise when a sample contains a mixture of closely related strains or within-strain variation, or from mapping artefacts. The consensus SNPs are not used to infer the relative abundance of the donor strain in the recipient.
 
 ## Comparison with reference pairs
 To judge whether the similarity of the donor-recipient pairs is high or low, they are compared with pairs where the relation is known: (1) the same patient at different visits, where the same strain is expected to be present; (2) other pairs of individuals sharing a strain cluster, e.g. two patients who received FMT from the same donor and now share a donor-derived strain; and (3) pairs of different strains, i.e. the same genome in two samples whose strains were placed in different clusters (typically two individuals, each carrying their own strain of the same species), which show how different unrelated strains normally are. The comparison also shows how often different strains look as similar as the candidates.
@@ -2495,7 +2496,7 @@ The table shows the sample pairs that carry a candidate and have a popANI below 
 
 **Summary of candidates remaining after additional requirements**
 
-All `r scenario_results$recipients[1]` recipients with a candidate and all `r scenario_results$recipients_persistent[1]` recipients with a candidate at two or more visits remained when all requirements had been added. The number of strains was more sensitive: `r scenario_results$strains[3]` of `r scenario_results$strains[1]` strains remained after the requirements on popANI and on at least 30% of the genome and 500,000 bases, `r scenario_results$strains[4]` after the requirement of at least 50% of the genome and 1,000,000 bases, and `r scenario_results$strains[5]` after the last requirement. The largest loss came with the requirement on the amount of compared genome, which probably reflects low abundance or coverage of the strain in one of the samples and not a different strain. The requirement on population SNPs per Mb removed `r scenario_results$sample_pairs[4] - scenario_results$sample_pairs[5]` of `r scenario_results$sample_pairs[4]` sample pairs (`r round(100 * (scenario_results$sample_pairs[4] - scenario_results$sample_pairs[5]) / scenario_results$sample_pairs[4])`%), close to the 5% expected if the donor-recipient pairs were as similar as pairs from the same patient. `r scenario_results$sample_pairs[1] - scenario_results$sample_pairs[2]` sample pairs had a popANI just below 99.999% (lowest `r sprintf("%.4f", 100 * min(candidate_ani$popANI))`%), and only `r scenario_results$candidates[1] - scenario_results$candidates[2]` recipient-strain pair had no visit above the threshold. This is consistent with the clustering applying the threshold to groups of samples and not to every single pair.
+`r scenario_results$recipients[nrow(scenario_results)]` of the `r scenario_results$recipients[1]` recipients with a candidate and `r scenario_results$recipients_persistent[nrow(scenario_results)]` of the `r scenario_results$recipients_persistent[1]` recipients with a candidate at two or more visits remained when all requirements had been added. The number of strains was more sensitive: `r scenario_results$strains[3]` of `r scenario_results$strains[1]` strains remained after the requirements on popANI and on at least 30% of the genome and 500,000 bases, `r scenario_results$strains[4]` after the requirement of at least 50% of the genome and 1,000,000 bases, and `r scenario_results$strains[5]` after the last requirement. The largest loss came with the requirement on the amount of compared genome, which probably reflects low abundance or coverage of the strain in one of the samples and not a different strain. The requirement on population SNPs per Mb removed `r scenario_results$sample_pairs[4] - scenario_results$sample_pairs[5]` of `r scenario_results$sample_pairs[4]` sample pairs (`r round(100 * (scenario_results$sample_pairs[4] - scenario_results$sample_pairs[5]) / scenario_results$sample_pairs[4])`%), close to the 5% expected if the donor-recipient pairs were as similar as pairs from the same patient. `r scenario_results$sample_pairs[1] - scenario_results$sample_pairs[2]` sample pairs had a popANI just below 99.999% (lowest `r sprintf("%.4f", 100 * min(candidate_ani$popANI))`%), and only `r scenario_results$candidates[1] - scenario_results$candidates[2]` recipient-strain pair had no visit above the threshold. This is consistent with the clustering applying the threshold to groups of samples and not to every single pair.
 
 ::: {.callout-note}
 ## Sub-conclusion
@@ -2519,7 +2520,9 @@ The candidates were compared in `r nrow(candidate_ani)` pairs of the donor sampl
 
 # Taxonomy of the genomes and donor strains
 The genomes in the strain data are described by their taxonomy, and the taxonomy is then used to describe which bacterial groups the transferred donor strains belong to. The taxonomy is assigned to the genome and not to the strain, so all strain clusters of a genome share the same classification.
+
 ## Genome taxonomy
+
 To describe which bacteria the genomes in the strain data represent, each genome was assigned the GTDB taxonomy given in the strain data. 
 ```{r}
 #| label: taxonomy
@@ -2559,6 +2562,7 @@ strain_taxonomy <- strain_genomes |> left_join(taxonomy_clean, by = "genome")
 
 # How many of the genomes and candidate strains are classified at each rank?
 cand_strains <- eng$candidates |>
+  filter(engraftment_candidate, patient %in% assessable) |>
   distinct(genome, cluster) |>
   left_join(taxonomy_clean, by = "genome")
 
@@ -2575,23 +2579,39 @@ left_join(
   classified_by_rank(cand_strains, paste0("Candidate strains (n = ", nrow(cand_strains), ")")),
   by = "Rank"
 ) |>
+  filter(Rank %in% c("genus", "species")) |>
   mutate(Rank = str_to_sentence(Rank)) |>
   knitr::kable(caption = "Taxonomic classification of the genomes in the strain data and of the candidate strains")
 
-# Which phyla do the genomes belong to?
-strain_taxonomy |>
+# Overview level: phylum (with a total row)
+phylum_genomes <- strain_taxonomy |>
   mutate(phylum = coalesce(phylum, "Unclassified")) |>
   count(phylum, sort = TRUE) |>
-  mutate(`Share of genomes (%)` = round(100 * n / sum(n), 1)) |>
-  rename(Phylum = phylum, Genomes = n) |>
+  mutate(share = round(100 * n / sum(n), 1))
+
+phylum_genomes |>
+  bind_rows(tibble(phylum = "Total", n = sum(phylum_genomes$n), share = 100)) |>
+  rename(Phylum = phylum, Genomes = n, `Share of genomes (%)` = share) |>
   knitr::kable(caption = "Phylum of the genomes in the strain data")
+
+# Detailed level: genus (the ten genera with most genomes)
+strain_taxonomy |>
+  mutate(
+    Phylum = coalesce(phylum, "Unclassified"),
+    Genus = coalesce(genus, "Unclassified genus")
+  ) |>
+  count(Phylum, Genus, sort = TRUE) |>
+  head(10) |>
+  mutate(`Share of genomes (%)` = round(100 * n / nrow(strain_taxonomy), 1)) |>
+  rename(Genomes = n) |>
+  knitr::kable(caption = "Genera with the largest number of genomes in the strain data")
 ```
 *Table notes*
 
-Genomes that are not classified at a rank are counted as unclassified at that rank. The reference collection contains genomes assembled from faecal samples, saliva samples and controls, and the sample type in the genome name refers to the sample the genome was assembled from, not to where it is detected. The candidate strains are the distinct strain clusters (genome and cluster number) detected in a recipient after FMT, but not at baseline. They are classified as well as the genomes in general, so the comparison of bacterial groups is limited to phylum and family level.
+Genomes that are not classified at a rank are counted as unclassified at that rank. Genus and species are shown in the first table, because the higher ranks are classified for at least as many genomes as genus. The reference collection contains genomes assembled from faecal samples, saliva samples and controls, and the sample type in the genome name refers to the sample the genome was assembled from, not to where it is detected. The candidate strains are the distinct strain clusters (genome and cluster number) that were shared with the donor and detected in a recipient after FMT, but not at baseline. The phylum table gives an overview, and the genus table shows the ten most common genera; species are not shown, because the reference collection was dereplicated at 98% identity, so most species are represented by only one or a few genomes. Bacillota = Firmicutes, Actinomycetota = Actinobacteria, Bacteroidota = Bacteroidetes, Pseudomonadota = Proteobacteria.
 
 ## Bacteria engrafted from donor to recipient
-To describe which bacterial groups the donor-derived strains belong to, each donor strain is classified by the taxonomy of its genome. A donor strain is called transferred if it was detected in at least one of the donor's recipients after FMT (a donor-derived strain). The share of transferred strains is compared between phyla and families, to see whether some groups are over- or under-represented among the transferred strains. The comparison is descriptive and does not account for differences in abundance or detectability between groups.
+To describe which bacterial groups the donor-derived strains belong to, each donor strain is classified by the taxonomy of its genome. A donor strain is called transferred if it was detected in at least one of the donor's recipients after FMT (a donor-derived strain). The share of transferred strains is compared between phyla (overview) and genera (detail), to see whether some groups are over- or under-represented among the transferred strains. The comparison is descriptive and does not account for differences in abundance or detectability between groups.
 
 ```{r}
 #| label: taxonomy-of-transferred-strains
@@ -2615,35 +2635,25 @@ stopifnot(
       nrow(distinct(donor_candidates, donor, genome, cluster))
 )
 
-# --- Table 1: how well are the strains classified? ---
-donor_strain_taxonomy |>
-  mutate(Group = if_else(transferred, "Transferred", "Not detected in recipients")) |>
-  group_by(Group) |>
-  summarise(
-    `Donor strains` = n(),
-    across(
-      c(phylum, family, genus, species),
-      \(x) round(100 * mean(!is.na(x)))
-    ),
-    .groups = "drop"
-  ) |>
-  rename(
-    `Phylum (%)` = phylum, `Family (%)` = family,
-    `Genus (%)` = genus, `Species (%)` = species
-  ) |>
-  knitr::kable(caption = "Share of donor strains with a taxonomic classification at each rank")
-
-# --- Table 2: phylum ---
-donor_strain_taxonomy |>
+# --- Table 1: phylum (overview) ---
+phylum_donor <- donor_strain_taxonomy |>
   mutate(Phylum = coalesce(phylum, "Unclassified phylum")) |>
   group_by(Phylum) |>
   summarise(n_donor = n(), n_transferred = sum(transferred), .groups = "drop") |>
+  arrange(desc(n_donor)) |>
   mutate(
     share_donor = 100 * n_donor / sum(n_donor),
     share_transferred = 100 * n_transferred / sum(n_transferred),
     pct_transferred = 100 * n_transferred / n_donor
-  ) |>
-  arrange(desc(n_donor)) |>
+  )
+
+phylum_donor |>
+  bind_rows(tibble(
+    Phylum = "Total", n_donor = sum(phylum_donor$n_donor),
+    n_transferred = sum(phylum_donor$n_transferred),
+    share_donor = 100, share_transferred = 100,
+    pct_transferred = 100 * sum(phylum_donor$n_transferred) / sum(phylum_donor$n_donor)
+  )) |>
   transmute(
     Phylum,
     `Donor strains` = n_donor,
@@ -2654,34 +2664,34 @@ donor_strain_taxonomy |>
   ) |>
   knitr::kable(caption = "Phylum of the donor strains and of the transferred strains")
 
-# --- Table 3: the ten families with most transferred strains ---
+# --- Table 2: genus (detail), the ten genera with most transferred strains ---
 donor_strain_taxonomy |>
   mutate(
-    Family = coalesce(family, "Unclassified family"),
+    Genus = coalesce(genus, "Unclassified genus"),
     Phylum = coalesce(phylum, "Unclassified phylum")
   ) |>
-  group_by(Phylum, Family) |>
+  group_by(Phylum, Genus) |>
   summarise(n_donor = n(), n_transferred = sum(transferred), .groups = "drop") |>
   arrange(desc(n_transferred), desc(n_donor)) |>
   head(10) |>
   transmute(
-    Phylum, Family,
+    Phylum, Genus,
     `Donor strains` = n_donor,
     `Transferred strains` = n_transferred,
     `Donor strains transferred (%)` = round(100 * n_transferred / n_donor, 1)
   ) |>
-  knitr::kable(caption = "Families with the largest number of transferred strains")
+  knitr::kable(caption = "Genera with the largest number of transferred strains")
 ```
 
 *Table notes*
 
-Bacillota = Firmicutes, Actinomycetota = Actinobacteria, Bacteroidota = Bacteroidetes, Pseudomonadota = Proteobacteria.
+Phylum names are explained under the genome taxonomy. The total row gives all donor strains. In the genus table the ten genera with the most transferred strains are shown (ties are ordered by the number of donor strains).
 
+```{r}
+#| label: leave-one-out
 
-
-```{r, include=FALSE}
 # Robustness check: is the difference between the phyla driven by a single donor?
-# Each donor is excluded in turn, and the share of the remaining donor strains that were transferred is recalculated for the three largest phyla. Result (current data): the order was the same with every donor excluded (Actinomycetota > Bacteroidota > Bacillota), so the pattern does not depend on one donor. The Bacteroidota share depends most on donor 2 (30% with all donors, 19% without donor 2). Donors 1, 2 and 4 contribute 59 of the 80 transferred strains.
+# Each donor is excluded in turn, and the share of the remaining donor strains that were transferred is recalculated for the three largest phyla.
 phyla_main <- c("Bacillota", "Bacteroidota", "Actinomycetota")
 
 leave_one_out <- map(unique(donor_strain_taxonomy$donor), \(d) {
@@ -2693,6 +2703,19 @@ leave_one_out <- map(unique(donor_strain_taxonomy$donor), \(d) {
 }) |>
   list_rbind()
 
+# Used in the table notes and in the sub-conclusion
+phylum_order_same <- leave_one_out |>
+  group_by(excluded_donor) |>
+  summarise(o = paste(phylum[order(-pct)], collapse = ">")) |>
+  pull(o) |>
+  n_distinct() == 1
+loo_range <- \(ph_name) sprintf("%.1f", range(leave_one_out$pct[leave_one_out$phylum == ph_name]))
+all_donor_pct <- donor_strain_taxonomy |>
+  filter(phylum %in% phyla_main) |>
+  group_by(phylum) |>
+  summarise(pct = round(100 * mean(transferred), 1), .groups = "drop")
+all_pct <- \(ph_name) all_donor_pct$pct[all_donor_pct$phylum == ph_name]
+
 leave_one_out |>
   pivot_wider(names_from = phylum, values_from = pct) |>
   left_join(
@@ -2703,24 +2726,33 @@ leave_one_out |>
   ) |>
   mutate(`Excluded donor` = paste("Donor", as.numeric(str_extract(excluded_donor, "\\d+$")))) |>
   arrange(as.numeric(str_extract(`Excluded donor`, "\\d+$"))) |>
-  select(`Excluded donor`, `Transferred strains from this donor`, all_of(phyla_main)) |>
+  left_join(
+    patient_info |>
+      filter(arm == "FMT") |>
+      group_by(excluded_donor = donor) |>
+      summarise(
+        `Recipients` = n(),
+        `Assessable recipients` = sum(patient %in% assessable),
+        .groups = "drop"
+      ),
+    by = "excluded_donor"
+  ) |>
+  select(
+    `Excluded donor`, `Recipients`, `Assessable recipients`,
+    `Transferred strains from this donor`, all_of(phyla_main)
+  ) |>
   knitr::kable(caption = "Share of donor strains transferred (%) when each donor is excluded in turn")
-
-# *Table notes* (if the table is inserted at some point)
-
-# Each row shows the percentage of the donor strains in each phylum that were transferred to at least one recipient when the donor in the first column is left out. The three phyla keep the same order in all rows. Across the nine rows, the percentages were 8.7-13.2% for Bacillota, 19.0-33.3% for Bacteroidota and 37.0-53.6% for Actinomycetota, compared with 11.6%, 30.0% and 48.5% with all donors. Excluding donor 2 has the largest effect on the Bacteroidota share.
 ```
+
+*Table notes*
+
+Each row shows the percentage of the donor strains in each phylum that were transferred to at least one recipient when the donor in the first column is left out. `r if (phylum_order_same) "The three phyla keep the same order in all rows." else "The order of the three phyla changes in some rows."` Across the `r n_distinct(leave_one_out$excluded_donor)` rows, the percentages were `r loo_range("Bacillota")[1]`-`r loo_range("Bacillota")[2]`% for Bacillota, `r loo_range("Bacteroidota")[1]`-`r loo_range("Bacteroidota")[2]`% for Bacteroidota and `r loo_range("Actinomycetota")[1]`-`r loo_range("Actinomycetota")[2]`% for Actinomycetota, compared with `r all_pct("Bacillota")`%, `r all_pct("Bacteroidota")`% and `r all_pct("Actinomycetota")`% with all donors. The columns Recipients and Assessable recipients give the number of FMT recipients of the excluded donor and how many of them could be assessed (baseline and a later faecal sample), and Transferred strains gives the number of transferred strains from that donor.
+
 
 ::: {.callout-note}
 ## Sub-conclusion
 ```{r}
 #| label: taxonomy-numbers
-
-# Classification depth, transferred versus other donor strains
-tax_share <- donor_strain_taxonomy |>
-  group_by(transferred) |>
-  summarise(across(c(phylum, family, genus, species), \(x) 100 * mean(!is.na(x))), .groups = "drop")
-tax_val <- \(is_transferred, col) round(tax_share[[col]][tax_share$transferred == is_transferred])
 
 phylum_tab <- donor_strain_taxonomy |>
   mutate(Phylum = coalesce(phylum, "Unclassified phylum")) |>
@@ -2733,21 +2765,15 @@ phylum_tab <- donor_strain_taxonomy |>
   )
 ph <- \(name, col, digits = 0) round(phylum_tab[[col]][phylum_tab$Phylum == name], digits)
 
-family_tab <- donor_strain_taxonomy |>
-  filter(!is.na(family)) |>
-  group_by(family) |>
+genus_tab <- donor_strain_taxonomy |>
+  filter(!is.na(genus)) |>
+  group_by(genus) |>
   summarise(n_donor = n(), n_transferred = sum(transferred), .groups = "drop") |>
   mutate(pct = 100 * n_transferred / n_donor)
-fam_text <- \(d) str_flatten_comma(paste0(d$family, " (", d$n_transferred, " of ", d$n_donor, ")"), last = " and ")
-top_families <- family_tab |> filter(n_donor >= 5) |> arrange(desc(pct), desc(n_donor)) |> head(4)
-large_families <- family_tab |> arrange(desc(n_donor)) |> head(2)
+gen_text <- \(d) str_flatten_comma(paste0(d$genus, " (", d$n_transferred, " of ", d$n_donor, ")"), last = " and ")
+top_genera <- genus_tab |> filter(n_donor >= 5) |> arrange(desc(pct), desc(n_donor)) |> head(4)
+large_genera <- genus_tab |> arrange(desc(n_donor)) |> head(2)
 
-# Leave-one-out: same order of the three phyla when each donor is excluded?
-phylum_order_same <- leave_one_out |>
-  group_by(excluded_donor) |>
-  summarise(o = paste(phylum[order(-pct)], collapse = ">")) |>
-  pull(o) |>
-  n_distinct() == 1
 bacteroidota_min <- leave_one_out |> filter(phylum == "Bacteroidota") |> slice_min(pct, n = 1, with_ties = FALSE)
 
 donor_totals <- donor_strain_taxonomy |>
@@ -2759,13 +2785,11 @@ donor_nr <- \(x) as.numeric(str_extract(x, "\\d+$"))
 
 tx <- list(
   n_donor_strains = nrow(donor_strain_taxonomy),
-  n_transferred = sum(donor_strain_taxonomy$transferred),
-  n_no_phylum = sum(is.na(donor_strain_taxonomy$phylum)),
-  n_bacillota_no_family = sum(donor_strain_taxonomy$phylum == "Bacillota" & is.na(donor_strain_taxonomy$family), na.rm = TRUE)
+  n_transferred = sum(donor_strain_taxonomy$transferred)
 )
 ```
 
-Of the `r tx$n_donor_strains` donor strains, `r tx$n_transferred` (`r round(100 * tx$n_transferred / tx$n_donor_strains)`%) were detected in at least one recipient. The transferred strains were classified as deeply as the other donor strains (phylum `r tax_val(TRUE, "phylum")`% versus `r tax_val(FALSE, "phylum")`%, family `r tax_val(TRUE, "family")`% versus `r tax_val(FALSE, "family")`%), so the groups can be compared at phylum and family level, but not at genus or species level (`r min(tax_val(TRUE, "genus"), tax_val(FALSE, "genus"), tax_val(TRUE, "species"), tax_val(FALSE, "species"))`-`r max(tax_val(TRUE, "genus"), tax_val(FALSE, "genus"), tax_val(TRUE, "species"), tax_val(FALSE, "species"))`% classified). Bacillota made up `r ph("Bacillota", "share_donor")`% of the donor strains but `r ph("Bacillota", "share_transferred")`% of the transferred strains (`r ph("Bacillota", "pct")`% of Bacillota strains were transferred), whereas Actinomycetota made up `r ph("Actinomycetota", "share_donor")`% of the donor strains and `r ph("Actinomycetota", "share_transferred")`% of the transferred strains (`r ph("Actinomycetota", "pct")`% transferred) and Bacteroidota `r ph("Bacteroidota", "share_donor")`% and `r ph("Bacteroidota", "share_transferred")`% (`r ph("Bacteroidota", "pct")`% transferred). At family level, the highest proportions (among families with at least five donor strains) were found in `r fam_text(top_families)`, whereas the largest families, `r fam_text(large_families)`, had `r if (all(large_families$pct < min(top_families$pct))) "lower proportions" else "varying proportions"` (`r round(min(large_families$pct))`-`r round(max(large_families$pct))`%). The pattern may reflect differences in abundance and detectability rather than in the ability to engraft, because many Bacillota strains are diverse and may be present at low abundance, and `r tx$n_no_phylum` strains could not be classified at phylum level and `r tx$n_bacillota_no_family` Bacillota strains not at family level. `r if (phylum_order_same) "The same order of the three phyla was found when each donor was excluded in turn" else "The order of the three phyla changed when some donors were excluded"`, and the share of transferred Bacteroidota strains was lowest (`r round(bacteroidota_min$pct)`%, compared with `r ph("Bacteroidota", "pct")`% with all donors) when donor `r donor_nr(bacteroidota_min$excluded_donor)` was excluded. `r nrow(top_donors)` of the `r nrow(donor_totals)` donors (`r str_flatten_comma(donor_nr(top_donors$donor), last = " and ")`) contributed `r sum(top_donors$n)` of the `r tx$n_transferred` transferred strains, and the numbers are small.
+Of the `r tx$n_donor_strains` donor strains, `r tx$n_transferred` (`r round(100 * tx$n_transferred / tx$n_donor_strains)`%) were detected in at least one recipient. Bacillota made up `r ph("Bacillota", "share_donor")`% of the donor strains but `r ph("Bacillota", "share_transferred")`% of the transferred strains (`r ph("Bacillota", "pct")`% of Bacillota strains were transferred), whereas Actinomycetota made up `r ph("Actinomycetota", "share_donor")`% of the donor strains and `r ph("Actinomycetota", "share_transferred")`% of the transferred strains (`r ph("Actinomycetota", "pct")`% transferred) and Bacteroidota `r ph("Bacteroidota", "share_donor")`% and `r ph("Bacteroidota", "share_transferred")`% (`r ph("Bacteroidota", "pct")`% transferred). At genus level, the highest proportions (among genera with at least five donor strains) were found in `r gen_text(top_genera)`, whereas the largest genera, `r gen_text(large_genera)`, had `r if (all(large_genera$pct < min(top_genera$pct))) "lower proportions" else "varying proportions"` (`r round(min(large_genera$pct))`-`r round(max(large_genera$pct))`%). The pattern may reflect differences in abundance and detectability rather than in the ability to engraft, because many Bacillota strains are diverse and may be present at low abundance. `r if (phylum_order_same) "The same order of the three phyla was found when each donor was excluded in turn" else "The order of the three phyla changed when some donors were excluded"`, and the share of transferred Bacteroidota strains was lowest (`r round(bacteroidota_min$pct)`%, compared with `r ph("Bacteroidota", "pct")`% with all donors) when donor `r donor_nr(bacteroidota_min$excluded_donor)` was excluded. `r nrow(top_donors)` of the `r nrow(donor_totals)` donors (`r str_flatten_comma(donor_nr(top_donors$donor), last = " and ")`) contributed `r sum(top_donors$n)` of the `r tx$n_transferred` transferred strains`r if (any(donor_totals$n == 0)) paste0(", whereas no strains were transferred from ", plural(sum(donor_totals$n == 0), "donor"), " ", str_flatten_comma(donor_nr(donor_totals$donor[donor_totals$n == 0]), last = " and "))`. The numbers are small.
 :::
 
 # Limitations
@@ -2776,23 +2800,23 @@ species_counts <- strain_taxonomy |>
   filter(!is.na(species)) |>
   count(species)
 limit_numbers <- list(
-  n_genomes = nrow(strain_taxonomy),
-  n_genomes_species = sum(!is.na(strain_taxonomy$species)),
   n_species = nrow(species_counts),
   n_multi_species = sum(species_counts$n > 1)
 )
 ```
 
-- The reference collection contains only MAGs with a completeness of at least 75%, dereplicated at 98% identity. The analyses therefore cover only the best MAGs, and a strain without a genome in the reference cannot be found, so we cannot say that everything that is present is detected.
-- A strain that is not detected may be below the detection limit, so strains classified as new or absent from the comparison groups may still be present at low abundance.
+**Detection and strain definition (inStrain)**
+
+- Only strains with a genome in the reference collection can be found, and the collection contains only MAGs with a completeness of at least 75%, dereplicated at 98% identity. The analyses therefore cover only the best MAGs, so we cannot say that everything that is present is detected. A strain that is not detected may be below the detection limit, so strains classified as new or absent from the comparison groups may still be present at low abundance.
+- Strains are defined by the inStrain clustering, and the candidates are the strains shared between a donor and a recipient. Closely related donor strains that were placed in different clusters are not counted, and several reference genomes can belong to the same species (`r limit_numbers$n_multi_species` of the `r limit_numbers$n_species` species in the strain data are represented by more than one genome), so a strain that is shared between two samples may be represented under different genomes and not be detected as shared. The number of candidates and the engraftment rate should therefore be regarded as minimum values.
+- Because popANI is part of the clustering, the similarity of the candidates is not an independent test, and the requirements applied to the candidates are illustrative.
+
+**Data and design**
+
 - Each donor is represented by one sample. Donor strains missed in that sample are classified as other new, so the number of donor-derived strains is conservative.
-- Missing follow-up visits limit the assessment of persistence, and `r overview_numbers$n_recipients - overview_numbers$n_assessable` of the `r overview_numbers$n_recipients` FMT recipients could not be assessed. According to REDCap, `r samples_redcap$n_not_in_instrain` faecal samples were registered but are not in the InStrain data; the other missing samples were not registered in REDCap.
-- Some recipients have very few baseline strains, which weakens "not detected at baseline" as evidence that a strain was acquired.
-- The placebo group and the negative controls are small, the control pairs are not independent, and `r control_summary$n_matches_unexplained` control matches (`r control_summary$unexplained_strains`) were found in recipients of other donors or in placebo patients without explanation.
-- Because candidates were defined by strain clustering, closely related donor strains that were placed in different clusters are not counted, and the engraftment rate should be regarded as a minimum.
-- Several reference genomes can belong to the same species (in the strain data, `r limit_numbers$n_multi_species` of the `r limit_numbers$n_species` species are represented by more than one genome, but only `r limit_numbers$n_genomes_species` of the `r limit_numbers$n_genomes` genomes are classified to species), so a strain that is shared between two samples may be represented under different genomes and not be detected as shared; the number of candidates may therefore be underestimated.
-- Only `r round(100 * limit_numbers$n_genomes_species / limit_numbers$n_genomes)`% of the genomes are classified to species, so the comparison of bacterial groups is limited to phylum and family level.
-- Strains are defined by the InStrain clustering. Because popANI is part of the clustering, the similarity of the candidates is not an independent test, and the requirements applied to the candidates are illustrative.
+- Missing follow-up visits limit the assessment of persistence, and `r overview_numbers$n_recipients - overview_numbers$n_assessable` of the `r overview_numbers$n_recipients` FMT recipients could not be assessed.
+- Some recipients have fewer than `r min_baseline_strains` baseline strains, which weakens "not detected at baseline" as evidence that a strain was acquired.
+- The placebo group and the control comparisons are small, the control pairs are not independent, and `r control_summary$n_matches_unexplained` control matches (`r control_summary$unexplained_strains`) were found in recipients of other donors or in placebo patients.
 - The analyses are descriptive, the groups are small, and no statistical testing has been performed.
 
 ```{r}
