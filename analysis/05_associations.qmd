@@ -48,13 +48,13 @@ stopifnot(
 # A candidate is a strain detected after FMT, not in the recipient's baseline sample, and present in the donor
 candidate_visits <- candidates |>
   filter(engraftment_candidate) |>
-  mutate(n_visits = str_count(post_fmt_visits, "v\\d")) # visits at which the strain was detected
+  mutate(n_visits = str_count(post_fmt_visits, "v\\d"))   # visits at which the strain was detected
 
 engraftment_by_patient <- candidate_visits |>
   group_by(patient) |>
   summarise(
     n_candidates = n(),
-    n_persistent = sum(n_visits >= 2), # candidates detected at two or more visits
+    n_persistent = sum(n_visits >= 2),   # candidates detected at two or more visits
     .groups = "drop"
   )
 
@@ -156,7 +156,7 @@ recipient_timing |>
 # How long strains stay detectable: detected at how many of the visits with a sample after the first detection
 opportunities <- \(p, first) {
   sum(instrain_visits$subject == p &
-    as.integer(str_sub(instrain_visits$visit, 2)) >= first)
+        as.integer(str_sub(instrain_visits$visit, 2)) >= first)
 }
 
 strain_persistence <- candidate_visits |>
@@ -237,10 +237,8 @@ fmt_patients <- alpha_div |> filter(sample_group == "Patient", arm == "FMT", sub
 
 baseline_samples <- fmt_patients |>
   filter(visit == "b") |>
-  select(subject,
-    donor = donor_received, baseline_id = sample_id,
-    baseline_shannon = shannon, baseline_richness = richness
-  )
+  select(subject, donor = donor_received, baseline_id = sample_id,
+         baseline_shannon = shannon, baseline_richness = richness)
 
 donor_samples <- alpha_div |>
   filter(sample_group == "Donor") |>
@@ -310,14 +308,19 @@ recipient_outcomes |>
 
 map2(names(outcome_labels), outcome_labels, \(y, label) {
   ct <- cor.test(recipient_outcomes$n_candidates, recipient_outcomes[[y]],
-    method = "spearman", exact = FALSE
-  )
+                 method = "spearman", exact = FALSE)
   tibble(Outcome = label, `Spearman rho` = sprintf("%.2f", ct$estimate), p = fmt_p(ct$p.value))
 }) |>
   list_rbind() |>
   knitr::kable(caption = "Rank correlation between the number of candidate strains and the outcomes")
 
 engraftment_n <- table(recipient_outcomes$engraftment_group)
+
+# Recipients without candidates that have a flagged sample (a small share of bacteria and archaea in the profile)
+n_none_flagged <- sum(
+  recipient_outcomes$subject[recipient_outcomes$engraftment_group == "None"] %in%
+    alpha_div$subject[alpha_div$low_prokaryote]
+)
 
 recipient_outcomes |>
   transmute(
@@ -336,51 +339,60 @@ recipient_outcomes |>
 ```
 *Table notes*
 
-The groups are: no candidate strains (`r engraftment_n[["None"]]` recipients), candidates detected at one visit only (`r engraftment_n[["One visit"]]`), and candidates detected at two or more visits (`r engraftment_n[["Persistent"]]`). The outcomes are each recipient's average over the follow-up samples. Change is the difference from the recipient's own baseline sample. The number of candidates is the number of distinct strains found after FMT that were not in the baseline sample and are present in the donor. The ranges show the spread between recipients, and no tests of the differences between the groups were made. Spearman's rho is a rank correlation, which does not assume a straight-line relation, and it is based on `r nrow(recipient_outcomes)` recipients and is exploratory. The number of detected strains and the number of SGBs both depend on the sequencing depth of the sample, which can create a correlation between them. Absence of candidates can partly reflect limited detection, since some recipients without candidates have flagged samples (see the diversity report).
+The groups are: no candidate strains (`r engraftment_n[["None"]]` recipients), candidates detected at one visit only (`r engraftment_n[["One visit"]]`), and candidates detected at two or more visits (`r engraftment_n[["Persistent"]]`). The outcomes are each recipient's average over the follow-up samples. Change is the difference from the recipient's own baseline sample. The number of candidates is the number of distinct strains found after FMT that were not in the baseline sample and are present in the donor. The ranges show the spread between recipients, and no tests of the differences between the groups were made. Spearman's rho is a rank correlation, which does not assume a straight-line relation, and it is based on `r nrow(recipient_outcomes)` recipients and is exploratory. The number of detected strains and the number of SGBs both depend on the sequencing depth of the sample, which can create a correlation between them. 
 
 ```{r}
 #| label: outcome-numbers
 
 group_median <- \(g, col) median(recipient_outcomes[[col]][recipient_outcomes$engraftment_group == g])
 rho_outcome <- \(y) unname(cor.test(recipient_outcomes$n_candidates, recipient_outcomes[[y]],
-  method = "spearman", exact = FALSE
-)$estimate)
+                                     method = "spearman", exact = FALSE)$estimate)
 rho_outcome_p <- \(y) cor.test(recipient_outcomes$n_candidates, recipient_outcomes[[y]],
-  method = "spearman", exact = FALSE
-)$p.value
+                                method = "spearman", exact = FALSE)$p.value
 largest_other <- recipient_outcomes |>
   filter(engraftment_group != "Persistent") |>
   slice_max(change_shannon, n = 2, with_ties = FALSE)
 ```
 
-**Summary of engraftment and the microbiota per recipient**
-
-The recipients were grouped by strain engraftment: no candidates (`r engraftment_n[["None"]]`), candidates at one visit (`r engraftment_n[["One visit"]]`) and persistent candidates (`r engraftment_n[["Persistent"]]`). The dissimilarity to the donor was `r sprintf("%.2f", group_median("Persistent", "dist_donor"))` (median) in the recipients with persistent engraftment and `r sprintf("%.2f", group_median("None", "dist_donor"))` in the recipients without candidates, and the rank correlation with the number of candidates was `r sprintf("%.2f", rho_outcome("dist_donor"))` (`r p_text(rho_outcome_p("dist_donor"))`). A relation is expected, since donor strains bring donor species. The increase in the Shannon index (median `r sprintf("%.2f", group_median("Persistent", "change_shannon"))`) and the number of SGBs (`r round(group_median("Persistent", "change_sgbs"))`) in the recipients with persistent engraftment can be compared with `r sprintf("%.2f", group_median("None", "change_shannon"))` and `r round(group_median("None", "change_sgbs"))` in the recipients without candidates. The groups overlap, however: the largest increases in the Shannon index in recipients without persistent engraftment were `r paste(sprintf("%.2f", largest_other$change_shannon), collapse = " and ")`, and the averages over follow-up can partly reflect follow-up time and not engraftment. The correlation between the number of candidates and the dissimilarity to baseline was `r sprintf("%.2f", rho_outcome("dist_baseline"))` (`r p_text(rho_outcome_p("dist_baseline"))`). Absence of candidates can partly reflect limited detection, because some of the recipients without candidates had flagged samples and few detected strains. The analysis is exploratory and based on few recipients.
-
 ```{r}
 #| label: engraftment-community-plot
 #| fig-width: 9
-#| fig-height: 4.2
-#| fig-cap: "Outcomes by engraftment group in FMT recipients. Each point is a recipient (average over follow-up samples), and the line shows the median."
-#| fig-alt: "Change in Shannon index, dissimilarity to baseline and dissimilarity to the donor for FMT recipients grouped by strain engraftment: none, one visit and persistent."
+#| fig-height: 6.5
+#| fig-cap: "Outcomes by engraftment group in FMT recipients. Each point is a recipient (average over follow-up samples), and the line shows the median. The Spearman correlation is between the number of candidate strains and the outcome, and the p-values are not adjusted for multiple testing."
+#| fig-alt: "Change in Shannon index, change in number of SGBs, dissimilarity to baseline and dissimilarity to the donor for FMT recipients grouped by strain engraftment: none, one visit and persistent."
+
+# Spearman correlation between the number of candidate strains and each outcome (as in the table above)
+outcome_cor <- names(outcome_labels) |>
+  set_names() |>
+  map(\(y) cor.test(recipient_outcomes$n_candidates, recipient_outcomes[[y]],
+                    method = "spearman", exact = FALSE))
+
+# Panel titles with the correlation (the names are the outcome labels used in the plot)
+facet_labels <- set_names(
+  paste0(
+    outcome_labels,
+    "\nSpearman rho = ", sprintf("%.2f", map_dbl(outcome_cor, "estimate")),
+    ", p = ", fmt_p(map_dbl(outcome_cor, "p.value"))
+  ),
+  outcome_labels
+)
 
 recipient_outcomes |>
-  select(subject, engraftment_group, change_shannon, dist_baseline, dist_donor) |>
-  pivot_longer(c(change_shannon, dist_baseline, dist_donor), names_to = "outcome", values_to = "value") |>
-  mutate(outcome = factor(outcome,
-    levels = names(outcome_labels)[c(1, 3, 4)],
-    labels = outcome_labels[c(1, 3, 4)]
-  )) |>
+  select(subject, engraftment_group, all_of(names(outcome_labels))) |>
+  pivot_longer(all_of(names(outcome_labels)), names_to = "outcome", values_to = "value") |>
+  mutate(outcome = factor(outcome, levels = names(outcome_labels), labels = outcome_labels)) |>
   ggplot(aes(engraftment_group, value)) +
   stat_summary(fun = median, geom = "crossbar", width = 0.5, colour = "#666666", linewidth = 0.3) +
-  geom_jitter(
-    width = 0.12, size = 2, colour = arm_colours[["FMT"]],
-    shape = arm_shapes[["FMT"]], alpha = 0.85
-  ) +
-  facet_wrap(~outcome, scales = "free_y") +
+  geom_jitter(width = 0.12, size = 2, colour = arm_colours[["FMT"]],
+              shape = arm_shapes[["FMT"]], alpha = 0.85) +
+  facet_wrap(~ outcome, scales = "free_y", ncol = 2, labeller = labeller(outcome = facet_labels)) +
   labs(x = "Strain engraftment", y = NULL) +
   theme_chift()
 ```
+
+**Summary of engraftment and the microbiota per recipient**
+
+The recipients were grouped by strain engraftment: no candidates (`r engraftment_n[["None"]]`), candidates at one visit (`r engraftment_n[["One visit"]]`) and persistent candidates (`r engraftment_n[["Persistent"]]`). The dissimilarity to the donor was `r sprintf("%.2f", group_median("Persistent", "dist_donor"))` (median) in the recipients with persistent engraftment and `r sprintf("%.2f", group_median("None", "dist_donor"))` in the recipients without candidates, and the rank correlation with the number of candidates was `r sprintf("%.2f", rho_outcome("dist_donor"))` (`r p_text(rho_outcome_p("dist_donor"))`). A relation is expected, since donor strains bring donor species. The increase in the Shannon index (median `r sprintf("%.2f", group_median("Persistent", "change_shannon"))`) and the number of SGBs (`r round(group_median("Persistent", "change_sgbs"))`) in the recipients with persistent engraftment can be compared with `r sprintf("%.2f", group_median("None", "change_shannon"))` and `r round(group_median("None", "change_sgbs"))` in the recipients without candidates. The groups overlap, however: the largest increases in the Shannon index in recipients without persistent engraftment were `r paste(sprintf("%.2f", largest_other$change_shannon), collapse = " and ")`, and the averages over follow-up can partly reflect follow-up time and not engraftment. The correlation between the number of candidates and the dissimilarity to baseline was `r sprintf("%.2f", rho_outcome("dist_baseline"))` (`r p_text(rho_outcome_p("dist_baseline"))`). `r if (n_none_flagged > 0) paste0("Absence of candidates can partly reflect limited detection, because ", n_none_flagged, " of the ", engraftment_n[["None"]], " recipients without candidates had flagged samples.")` The rank correlations between the number of candidates and the changes in diversity were `r sprintf("%.2f", rho_outcome("change_shannon"))` (`r p_text(rho_outcome_p("change_shannon"))`) for the Shannon index and `r sprintf("%.2f", rho_outcome("change_sgbs"))` (`r p_text(rho_outcome_p("change_sgbs"))`) for the number of SGBs. The analysis is exploratory and based on few recipients.
 
 ## Engraftment and the microbiota at the same visit
 The comparison above uses each recipient's average over the follow-up. Diversity increases with time in all patients, and recipients with persistent engraftment have more and later samples, so the average can mix up engraftment and follow-up time. Here the recipients are compared at the same visit: for each follow-up sample, the outcome is compared between samples where candidate strains were detected and samples where they were not, with visit in the model. The placebo patients are shown for reference in the figures.
@@ -431,22 +443,14 @@ fit_ci <- \(fit, label, d) {
   )
 }
 
-fit_shannon_v <- lme(change_shannon ~ visit + detected_f,
-  random = ~ 1 | subject,
-  data = fmt_visit, na.action = na.exclude
-)
-fit_sgbs_v <- lme(change_sgbs ~ visit + detected_f,
-  random = ~ 1 | subject,
-  data = fmt_visit, na.action = na.exclude
-)
-fit_baseline_v <- lme(dist_baseline ~ visit + detected_f,
-  random = ~ 1 | subject,
-  data = fmt_visit, na.action = na.exclude
-)
-fit_donor_v <- lme(dist_donor ~ visit + detected_f,
-  random = ~ 1 | subject,
-  data = fmt_visit, na.action = na.exclude
-)
+fit_shannon_v <- lme(change_shannon ~ visit + detected_f, random = ~ 1 | subject,
+                     data = fmt_visit, na.action = na.exclude)
+fit_sgbs_v <- lme(change_sgbs ~ visit + detected_f, random = ~ 1 | subject,
+                  data = fmt_visit, na.action = na.exclude)
+fit_baseline_v <- lme(dist_baseline ~ visit + detected_f, random = ~ 1 | subject,
+                      data = fmt_visit, na.action = na.exclude)
+fit_donor_v <- lme(dist_donor ~ visit + detected_f, random = ~ 1 | subject,
+                   data = fmt_visit, na.action = na.exclude)
 
 visit_models <- bind_rows(
   fit_ci(fit_shannon_v, "Change in Shannon index", 2),
@@ -504,6 +508,10 @@ plot_visit <- \(y, ylab) {
       size = 2, alpha = 0.85
     ) +
     stat_summary(
+      fun = median, geom = "line", linewidth = 0.4, alpha = 0.5,
+      position = position_dodge(width = 0.75), show.legend = FALSE
+    ) +
+    stat_summary(
       fun = median, geom = "crossbar", width = 0.22, linewidth = 0.35,
       position = position_dodge(width = 0.75), show.legend = FALSE
     ) +
@@ -523,13 +531,13 @@ visit_plot_data |>
 ```
 *Table notes*
 
-The number of samples in each group is small, especially at the later visits, so the medians in the figures are uncertain.
+The number of samples in each group is small, especially at the later visits, so the medians in the figures are uncertain. The lines connecting the medians are only meant to make the pattern easier to see, and they also connect across visits where a group has no samples.
 
 ```{r}
 #| label: visit-plot-shannon
 #| fig-width: 8
 #| fig-height: 4.2
-#| fig-cap: "Change in the Shannon index from baseline by visit. Each point is a sample, and bars show the median. Filled circles are FMT recipients with candidate strains detected at the visit, open circles are FMT recipients without, and triangles are placebo patients."
+#| fig-cap: "Change in the Shannon index from baseline by visit. Each point is a sample, and bars show the median, and thin lines connect the medians across visits. Filled circles are FMT recipients with candidate strains detected at the visit, open circles are FMT recipients without, and triangles are placebo patients."
 #| fig-alt: "Change in Shannon index at visits 1 to 5 for FMT recipients with and without candidate strains and for placebo patients."
 
 plot_visit("change_shannon", "Change in Shannon index")
@@ -539,7 +547,7 @@ plot_visit("change_shannon", "Change in Shannon index")
 #| label: visit-plot-baseline
 #| fig-width: 8
 #| fig-height: 4.2
-#| fig-cap: "Dissimilarity to the patient's own baseline sample by visit. Each point is a sample, and bars show the median. Filled circles are FMT recipients with candidate strains detected at the visit, open circles are FMT recipients without, and triangles are placebo patients."
+#| fig-cap: "Dissimilarity to the patient's own baseline sample by visit. Each point is a sample, and bars show the median, and thin lines connect the medians across visits. Filled circles are FMT recipients with candidate strains detected at the visit, open circles are FMT recipients without, and triangles are placebo patients."
 #| fig-alt: "Bray-Curtis dissimilarity to baseline at visits 1 to 5 for FMT recipients with and without candidate strains and for placebo patients."
 
 plot_visit("dist_baseline", "Dissimilarity to own baseline")
@@ -549,7 +557,7 @@ plot_visit("dist_baseline", "Dissimilarity to own baseline")
 #| label: visit-plot-donor
 #| fig-width: 8
 #| fig-height: 4.2
-#| fig-cap: "Dissimilarity to the recipient's own donor by visit. Each point is a sample, and bars show the median. Filled circles are FMT recipients with candidate strains detected at the visit, and open circles are FMT recipients without."
+#| fig-cap: "Dissimilarity to the recipient's own donor by visit. Each point is a sample, and bars show the median, and thin lines connect the medians across visits. Filled circles are FMT recipients with candidate strains detected at the visit, and open circles are FMT recipients without."
 #| fig-alt: "Bray-Curtis dissimilarity to the donor at visits 1 to 5 for FMT recipients with and without candidate strains."
 
 plot_visit("dist_donor", "Dissimilarity to own donor")
@@ -686,10 +694,8 @@ stopifnot("One taxonomy row per genome" = !anyDuplicated(tax$genome))
 person_strains <- strain_clusters |>
   filter(str_detect(sample, "faeces")) |>
   mutate(
-    person = coalesce(
-      str_extract(sample, "^Pt\\d+-\\d+"),
-      str_extract(sample, "^ChiFT_donor_\\d+")
-    ),
+    person = coalesce(str_extract(sample, "^Pt\\d+-\\d+"),
+                      str_extract(sample, "^ChiFT_donor_\\d+")),
     visit = str_extract(sample, "(?<=_)(b|v\\d+)(?=_)")
   ) |>
   filter(!is.na(person))
@@ -724,6 +730,8 @@ stopifnot(
   "Every genome must have at least one carrier" = !anyNA(transfer_data$n_carriers),
   "The number of other carriers cannot be negative" = all(transfer_data$n_others >= 0)
 )
+
+
 ```
 
 ```{r}
@@ -802,26 +810,24 @@ own_donor <- ref("The strain's own donor")
 other_src <- ref("Other samples")
 
 phylum_rates <- transfer_data |>
-  filter(reference_source == "Other samples") |>
   mutate(phylum = as.character(phylum)) |>
   group_by(phylum) |>
   summarise(n = n(), tr = sum(transferred), .groups = "drop") |>
   mutate(share_pairs = 100 * n / sum(n), pct = 100 * tr / n)
 phy <- \(name, col) round(phylum_rates[[col]][phylum_rates$phylum == name])
 
-fam_rates <- transfer_data |>
-  mutate(family = str_split_i(taxonomy, ";", 5)) |>
-  filter(!is.na(family), family != "") |>
-  group_by(family) |>
+# Genus level: genera with at least this many recipient-strain pairs are shown separately
+min_genus_pairs <- 20
+
+genus_rates <- transfer_data |>
+  mutate(genus = str_split_i(taxonomy, ";", 6)) |>
+  filter(!is.na(genus), genus != "") |>
+  group_by(genus) |>
   summarise(n = n(), tr = sum(transferred), pct = 100 * tr / n, .groups = "drop") |>
-  filter(n >= 10)
-fam_text <- \(d) str_flatten_comma(paste0(d$family, " (", round(d$pct), "% of ", d$n, " pairs)"), last = " and ")
-fam_top <- fam_rates |>
-  arrange(desc(pct), desc(n)) |>
-  head(4)
-fam_large <- fam_rates |>
-  arrange(desc(n)) |>
-  head(2)
+  filter(n >= min_genus_pairs)
+genus_text <- \(d) str_flatten_comma(paste0(d$genus, " (", round(d$pct), "% of ", d$n, " pairs)"), last = " and ")
+genus_top <- genus_rates |> arrange(desc(pct), desc(n)) |> head(4)
+genus_large <- genus_rates |> arrange(desc(n)) |> head(2)
 
 species_rates <- transfer_data |>
   group_by(genome_in_baseline) |>
@@ -829,54 +835,75 @@ species_rates <- transfer_data |>
 species_baseline <- species_rates[species_rates$genome_in_baseline, ]
 species_other <- species_rates[!species_rates$genome_in_baseline, ]
 
+# Fisher's exact test: transferred or not, for species already carried at baseline or not (pair level)
+species_fisher <- fisher.test(table(
+  factor(transfer_data$genome_in_baseline, levels = c(FALSE, TRUE)),
+  factor(transfer_data$transferred, levels = c(FALSE, TRUE))
+))
+
 tn <- list(
   n_pairs = nrow(transfer_data),
   n_transferred = sum(transfer_data$transferred),
   n_recipients = n_distinct(transfer_data$patient),
   n_recipients_transferred = n_distinct(transfer_data$patient[transfer_data$transferred]),
   pct_no_phylum = round(100 * mean(rank_missing(2))),
-  pct_no_family = round(100 * mean(rank_missing(5)))
+  pct_no_genus = round(100 * mean(rank_missing(6)))
 )
 ```
 
 ```{r}
-#| label: transfer-family
+#| label: transfer-genus
 
-transfer_family <- transfer_data |>
+transfer_genus <- transfer_data |>
   mutate(
-    family = str_split_i(taxonomy, ";", 5),
-    family = if_else(is.na(family) | family == "", "Not classified to family", family),
-    family = fct_lump_min(family, min = 10, other_level = "Other classified families")
+    genus = str_split_i(taxonomy, ";", 6),
+    genus = case_when(
+      is.na(genus) | genus == "" ~ "Not classified to genus",
+      genus %in% genus_rates$genus ~ genus,
+      TRUE ~ "Other classified genera"
+    )
   )
 
-transfer_rate(transfer_family, family, "Family") |>
-  arrange(desc(Pairs)) |>
+# Genera ordered by the number of pairs, with the grouped rows last
+genus_levels <- c(
+  genus_rates |> arrange(desc(n), genus) |> pull(genus),
+  "Other classified genera", "Not classified to genus"
+)
+
+transfer_rate(transfer_genus, genus, "Genus") |>
+  mutate(Group = factor(Group, levels = genus_levels)) |>
+  arrange(Group) |>
+  mutate(Group = as.character(Group)) |>
   select(-Characteristic) |>
-  rename(Family = Group) |>
-  knitr::kable(caption = "Share of donor strains transferred, by family")
+  rename(Genus = Group) |>
+  knitr::kable(caption = "Share of donor strains transferred, by genus")
 ```
 *Table notes*
 
-Families with fewer than 10 recipient-strain pairs are grouped together. About `r tn$pct_no_family`% of the pairs could not be classified to family level, so the table describes the classified part only. The numbers of transferred strains are small, the intervals treat every pair as independent and are too narrow, and the table is descriptive.
+Genera with fewer than `r min_genus_pairs` recipient-strain pairs are grouped together. `r if (tn$pct_no_genus > 0) paste0("About ", tn$pct_no_genus, "% of the pairs could not be classified to genus level, so the table describes the classified part only. ")`The numbers of transferred strains are small, the intervals treat every pair as independent and are too narrow, and the table is descriptive.
 
-## Comparison of phyla within recipients
+## Comparison of phyla and genera within recipients
 
 ```{r}
 #| label: transfer-tests
 
-# Share of transferred strains per recipient and phylum (non-circular pairs only)
-recipient_shares <- transfer_data |>
-  filter(reference_source == "Other samples") |>
-  mutate(phylum_group = as.character(phylum)) |>
-  filter(phylum_group %in% c("Bacillota", "Bacteroidota", "Actinomycetota")) |>
-  group_by(patient, phylum_group) |>
-  summarise(share = 100 * mean(transferred), .groups = "drop")
+# All recipient-strain pairs, with phylum and genus
+tax_pairs <- transfer_data |>
+  mutate(phylum_group = as.character(phylum), genus_group = str_split_i(taxonomy, ";", 6))
 
-# Paired comparison of two phyla across recipients
-paired_test <- \(a, b) {
-  w <- recipient_shares |>
-    filter(phylum_group %in% c(a, b)) |>
-    pivot_wider(names_from = phylum_group, values_from = share) |>
+# Share of transferred strains per recipient and group (a phylum or a genus)
+group_shares <- \(var, groups) {
+  tax_pairs |>
+    filter(.data[[var]] %in% groups) |>
+    group_by(patient, group = .data[[var]]) |>
+    summarise(share = 100 * mean(transferred), .groups = "drop")
+}
+
+# Paired comparison of two groups across recipients
+paired_test <- \(shares, a, b) {
+  w <- shares |>
+    filter(group %in% c(a, b)) |>
+    pivot_wider(names_from = group, values_from = share) |>
     drop_na()
   p <- suppressWarnings(
     wilcox.test(w[[a]], w[[b]], paired = TRUE, exact = FALSE)$p.value
@@ -889,21 +916,51 @@ paired_test <- \(a, b) {
   )
 }
 
+phylum_shares <- group_shares("phylum_group", c("Bacillota", "Bacteroidota", "Actinomycetota"))
+
 phylum_tests <- bind_rows(
-  paired_test("Bacteroidota", "Bacillota"),
-  paired_test("Actinomycetota", "Bacillota"),
-  paired_test("Actinomycetota", "Bacteroidota")
+  paired_test(phylum_shares, "Bacteroidota", "Bacillota"),
+  paired_test(phylum_shares, "Actinomycetota", "Bacillota"),
+  paired_test(phylum_shares, "Actinomycetota", "Bacteroidota")
 )
 
 knitr::kable(phylum_tests, caption = "Paired comparison of the share of strains transferred between phyla, within recipients (Wilcoxon signed-rank test)")
+
+# The three classified genera with the most pairs
+genus_top3 <- tax_pairs |>
+  filter(!is.na(genus_group), genus_group != "") |>
+  count(genus_group) |>
+  arrange(desc(n), genus_group) |>
+  head(3) |>
+  pull(genus_group)
+
+genus_shares <- group_shares("genus_group", genus_top3)
+
+genus_tests <- combn(genus_top3, 2, simplify = FALSE) |>
+  map(\(g) paired_test(genus_shares, g[1], g[2])) |>
+  list_rbind()
+
+knitr::kable(genus_tests, caption = "Paired comparison of the share of strains transferred between the three largest genera, within recipients (Wilcoxon signed-rank test)")
 ```
 *Table notes*
 
-For each recipient, the share of donor strains transferred was calculated per phylum, and the phyla were compared within the same recipients. Only recipients with pairs in both phyla are included. Each recipient has few pairs per phylum, and many recipients had no transferred strains in one or both phyla, so the tests have low power. Pairs where the reference genome was assembled from the strain's own donor or the recipient's own sample are left out. The three p-values are not adjusted for multiple comparisons and should be read as descriptive. Too few strains were transferred from species already present in the recipient at baseline (`r species_baseline$tr` of `r species_baseline$n` pairs) to test this difference.
+For each recipient, the share of donor strains transferred was calculated per phylum and per genus, and the groups were compared within the same recipients. Only recipients with pairs in both groups are included. Each recipient has few pairs per phylum and even fewer per genus, and many recipients had no transferred strains in one or both groups, so the tests have low power. The genera compared are the three with the most pairs, which was decided after the data were seen, and the other genera were too small to compare. The p-values are not adjusted for multiple comparisons and should be read as descriptive. Strains of species that the recipient already carried at baseline were compared with the others using Fisher's exact test (p = `r fmt_p(species_fisher$p.value)`, odds ratio `r sprintf("%.2f", species_fisher$estimate)`). The test treats every pair as independent, and with only `r species_baseline$tr` transferred strain among the `r species_baseline$n` pairs it has very little power.
+
+```{r}
+#| label: transfer-summary-values
+
+p_as_num <- \(p) as.numeric(sub("<", "", p))
+p_phylum_min <- min(p_as_num(phylum_tests[["p-value"]]))
+p_genus_min <- min(p_as_num(genus_tests[["p-value"]]))
+```
 
 **Summary of the transfer of donor strains**
 
-Of the `r tn$n_pairs` recipient-strain pairs, `r tn$n_transferred` (`r sprintf("%.1f", 100 * tn$n_transferred / tn$n_pairs)`%) were transferred. Pairs where the reference genome was assembled from the recipient's own sample after baseline (`r own_sample$tr` of `r own_sample$n` pairs, `r round(100 * own_sample$tr / own_sample$n)`%) or from the strain's own donor (`r own_donor$tr` of `r own_donor$n` pairs, `r round(100 * own_donor$tr / own_donor$n)`%) were compared with the other pairs (`r other_src$tr` of `r other_src$n`, `r round(100 * other_src$tr / other_src$n)`%). These two groups are `r round(100 * (own_sample$n + own_donor$n) / tn$n_pairs)`% of all pairs and `r round(100 * (own_sample$tr + own_donor$tr) / tn$n_transferred)`% of the transferred strains, which can reflect that a strain is easier to detect against a reference assembled from the same sample. The transfer rate therefore depends on how the references were built. In the pairs with a reference from another person (`r other_src$n`), the rate is probably an underestimate, because a reference from a different strain maps less well. In the pairs with a reference from the recipient's own sample, the rate is partly built into the method. The remaining results are based on the `r other_src$n` pairs without these references. Strains from Bacillota made up `r phy("Bacillota", "share_pairs")`% of these pairs, and `r phy("Bacillota", "pct")`% of them were transferred, compared with `r phy("Bacteroidota", "pct")`% for Bacteroidota and `r phy("Actinomycetota", "pct")`% for Actinomycetota. Within recipients, the share transferred was compared between phyla for Actinomycetota and Bacillota (p = `r phylum_tests[["p-value"]][2]`), Bacteroidota and Bacillota (p = `r phylum_tests[["p-value"]][1]`) and Actinomycetota and Bacteroidota (p = `r phylum_tests[["p-value"]][3]`), not adjusted for multiple comparisons, and each recipient had few pairs per phylum. Among the classified families with at least ten pairs, the highest transfer rates were found in `r fam_text(fam_top)`, and the two largest families were `r fam_text(fam_large)`. Strains of species that the recipient already carried at baseline were transferred in `r species_baseline$tr` of `r species_baseline$n` pairs (`r round(100 * species_baseline$tr / species_baseline$n)`%), compared with `r round(100 * species_other$tr / species_other$n)`% for the others. The analysis is exploratory, with `r tn$n_transferred` transferred strains from `r tn$n_recipients_transferred` of `r tn$n_recipients` recipients. The abundance of the strains in the donor was not available, so the differences between phyla can partly reflect how easily the strains were detected. Phylum was missing for `r tn$pct_no_phylum`% of the pairs and family for `r tn$pct_no_family`%.
+Of the `r tn$n_pairs` recipient-strain pairs, `r tn$n_transferred` (`r sprintf("%.1f", 100 * tn$n_transferred / tn$n_pairs)`%) were transferred. Strains with a reference genome assembled from the recipient's own sample after baseline or from the strain's own donor were transferred more often (`r round(100 * (own_sample$tr + own_donor$tr) / (own_sample$n + own_donor$n))`% of `r own_sample$n + own_donor$n` pairs) than the other pairs (`r round(100 * other_src$tr / other_src$n)`%), which can reflect that a strain is easier to detect against a reference assembled from the same sample, so the transfer rate depends on how the references were built.
+
+Strains from Bacillota made up `r phy("Bacillota", "share_pairs")`% of the pairs, and `r phy("Bacillota", "pct")`% of them were transferred, compared with `r phy("Bacteroidota", "pct")`% for Bacteroidota and `r phy("Actinomycetota", "pct")`% for Actinomycetota. `r if (p_phylum_min < 0.05) "The share transferred differed between phyla within recipients" else "No clear difference between phyla was seen within recipients"` (lowest p = `r fmt_p(p_phylum_min)`, not adjusted for multiple comparisons). At genus level, the highest transfer rates were found in `r genus_text(genus_top)`, whereas the largest genus was `r genus_text(genus_large[1, ])`. `r if (p_genus_min < 0.05) "The share transferred differed between the three largest genera within recipients" else "No clear difference was seen between the three largest genera within recipients"` (lowest p = `r fmt_p(p_genus_min)`). Strains of species that the recipient already carried at baseline were `r if (species_baseline$tr / species_baseline$n < species_other$tr / species_other$n) "less often" else "not less often"` transferred (`r species_baseline$tr` of `r species_baseline$n` pairs, `r round(100 * species_baseline$tr / species_baseline$n)`%, compared with `r round(100 * species_other$tr / species_other$n)`% for the others; Fisher's exact test p = `r fmt_p(species_fisher$p.value)`), but with so few transferred strains this cannot be separated from chance.
+
+The analysis is exploratory, with `r tn$n_transferred` transferred strains from `r tn$n_recipients_transferred` of `r tn$n_recipients` recipients, so the differences between taxa are uncertain. The abundance of the strains in the donor was not available, so differences between taxa can partly reflect how easily the strains were detected. `r if (tn$pct_no_phylum > 0 || tn$pct_no_genus > 0) paste0("Phylum was missing for ", tn$pct_no_phylum, "% of the pairs and genus for ", tn$pct_no_genus, "%.")`
 
 # Does the donor matter?
 
@@ -965,15 +1022,54 @@ recipient_transfer |>
   theme_minimal()
 
 cor_any <- cor.test(recipient_transfer$share, recipient_transfer$follow_up_samples,
-  method = "spearman", exact = FALSE
-)
+                    method = "spearman", exact = FALSE)
 cor_sample <- cor.test(recipient_transfer$share_per_sample, recipient_transfer$follow_up_samples,
-  method = "spearman", exact = FALSE
-)
+                       method = "spearman", exact = FALSE)
 ```
 *Table notes*
 
 Each point is one FMT recipient, and the size of the point shows the number of follow-up samples. Transferred (any visit) counts a donor strain if it was detected at any follow-up visit, so it depends on the number of follow-up samples (Spearman correlation with the number of samples `r round(cor_any$estimate, 2)`, p = `r fmt_p(cor_any$p.value)`). Detected per sample is the mean number of donor strains found in a follow-up sample divided by the number of strains in the donor sample, which depends less on the number of visits (correlation `r round(cor_sample$estimate, 2)`, p = `r fmt_p(cor_sample$p.value)`, n = `r nrow(recipient_transfer)`). `r sum(table(recipient_transfer$Donor) == 1)` of the `r n_distinct(recipient_transfer$Donor)` donors have only one recipient, so the effect of the donor cannot be separated from the effect of the recipient for these donors. As described in the section on which donor strains are transferred, the numbers depend on how the reference genomes were built.
+
+```{r}
+#| label: transfer-by-donor-share
+
+donor_share_tbl <- transfer_data |>
+  group_by(Donor) |>
+  summarise(recipients = n_distinct(patient), pairs = n(), transferred = sum(transferred),
+            .groups = "drop") |>
+  left_join(
+    recipient_transfer |>
+      group_by(Donor) |>
+      summarise(median_detected = median(share_per_sample), .groups = "drop"),
+    by = "Donor"
+  ) |>
+  mutate(
+    donor_no = as.integer(str_extract(Donor, "\\d+$")),
+    pct_of_pairs = 100 * transferred / pairs,
+    pct_of_transferred = 100 * transferred / sum(transferred),
+    pct_of_all_pairs = 100 * pairs / sum(pairs)
+  ) |>
+  arrange(desc(transferred), donor_no)
+
+donor_share_tbl |>
+  transmute(
+    Donor = donor_no,
+    Recipients = recipients,
+    Pairs = pairs,
+    `Transferred pairs` = transferred,
+    `Transferred, % of the donor's pairs` = round(pct_of_pairs, 1),
+    `Share of all transferred pairs, %` = round(pct_of_transferred),
+    `Share of all pairs, %` = round(pct_of_all_pairs),
+    `Detected per sample, % (median of recipients)` = round(median_detected, 1)
+  ) |>
+  knitr::kable(caption = "Transfer by donor: how much of the transfer each donor accounts for")
+
+top3_donors <- head(donor_share_tbl, 3)
+zero_donors <- donor_share_tbl$donor_no[donor_share_tbl$transferred == 0]
+```
+*Table notes*
+
+Pairs are recipient-strain pairs, so a strain is counted once for each recipient of the donor. The numbers therefore differ from the number of distinct strains in the strain tracking report. The donors are ordered by the number of transferred pairs. The donors differ in the number of recipients, and several have only one, so the effect of the donor cannot be separated from the effect of the recipient.
 
 ```{r}
 #| label: recipient-transfer-numbers
@@ -993,7 +1089,7 @@ n_single_donors <- sum(table(recipient_transfer$Donor) == 1)
 
 **Summary of transfer per recipient**
 
-The share of donor strains transferred (detected at any follow-up visit) varied from `r round(min(recipient_transfer$share))` to `r round(max(recipient_transfer$share))`% between the `r n_rec_transfer` recipients, and it was correlated with the number of follow-up samples (Spearman correlation `r sprintf("%.2f", cor_any$estimate)`, p = `r fmt_p(cor_any$p.value)`): the four recipients with the highest shares had `r if (min(top4$follow_up_samples) == max(top4$follow_up_samples)) paste0("all ", min(top4$follow_up_samples)) else paste(min(top4$follow_up_samples), "to", max(top4$follow_up_samples))` follow-up samples`r if (nrow(low_samples) > 0) paste0(", and no recipient with one or two samples had more than ", sprintf("%.1f", max(low_samples$share)), "%") else ""`. The mean share of donor strains detected per follow-up sample depended less on the number of samples (correlation `r sprintf("%.2f", cor_sample$estimate)`, p = `r fmt_p(cor_sample$p.value)`) and ranged from `r round(min(recipient_transfer$share_per_sample))` to `r round(max(recipient_transfer$share_per_sample))`%. By this measure the recipient of donor `r top_sample$donor_no` was highest (`r round(top_sample$share_per_sample)`%). Among the `r nrow(donor_spread)` donors with more than one recipient, the difference between the recipient with the highest and the lowest share was `r round(min(donor_spread$spread), 1)` to `r round(max(donor_spread$spread), 1)` percentage points. The transfer can therefore depend on both the donor and the recipient, but with `r n_rec_transfer` recipients and `r n_single_donors` donors with only one recipient, the two cannot be separated, and no formal test was done.
+The share of donor strains transferred (detected at any follow-up visit) varied from `r round(min(recipient_transfer$share))` to `r round(max(recipient_transfer$share))`% between the `r n_rec_transfer` recipients, and it was correlated with the number of follow-up samples (Spearman correlation `r sprintf("%.2f", cor_any$estimate)`, p = `r fmt_p(cor_any$p.value)`): the four recipients with the highest shares had `r if (min(top4$follow_up_samples) == max(top4$follow_up_samples)) paste0("all ", min(top4$follow_up_samples)) else paste(min(top4$follow_up_samples), "to", max(top4$follow_up_samples))` follow-up samples`r if (nrow(low_samples) > 0) paste0(", and no recipient with one or two samples had more than ", sprintf("%.1f", max(low_samples$share)), "%") else ""`. The mean share of donor strains detected per follow-up sample depended less on the number of samples (correlation `r sprintf("%.2f", cor_sample$estimate)`, p = `r fmt_p(cor_sample$p.value)`) and ranged from `r round(min(recipient_transfer$share_per_sample))` to `r round(max(recipient_transfer$share_per_sample))`%. By this measure the recipient of donor `r top_sample$donor_no` was highest (`r round(top_sample$share_per_sample)`%). Among the `r nrow(donor_spread)` donors with more than one recipient, the difference between the recipient with the highest and the lowest share was `r round(min(donor_spread$spread), 1)` to `r round(max(donor_spread$spread), 1)` percentage points. The transfer was concentrated in a few donors: the three donors with the most transferred pairs (`r str_flatten_comma(top3_donors$donor_no, last = " and ")`) accounted for `r sum(top3_donors$transferred)` of `r sum(donor_share_tbl$transferred)` transferred pairs (`r round(100 * sum(top3_donors$transferred) / sum(donor_share_tbl$transferred))`%), although they made up `r round(100 * sum(top3_donors$pairs) / sum(donor_share_tbl$pairs))`% of the pairs.`r if (length(zero_donors) > 0) paste0(" No strains were transferred from donor ", str_flatten_comma(zero_donors, last = " and "), ".")` The transfer can therefore depend on both the donor and the recipient, but with `r n_rec_transfer` recipients and `r n_single_donors` donors with only one recipient, the two cannot be separated, and no formal test was done.
 
 # Loss of the recipients' own strains
 
@@ -1125,8 +1221,7 @@ stopifnot(
 
 spearman_vs <- \(label, var) {
   res <- cor.test(determinants[[var]], determinants$share_per_sample,
-    method = "spearman", exact = FALSE
-  )
+                  method = "spearman", exact = FALSE)
   tibble(
     Characteristic = label,
     `Median (range)` = median_range(determinants[[var]], det_digits[[var]]),
@@ -1148,13 +1243,13 @@ determinants |>
   mutate(variable = factor(variable, levels = names(det_labels), labels = det_labels)) |>
   ggplot(aes(x = value, y = share_per_sample)) +
   geom_point(colour = "#257de0", shape = 16, size = 2.5) +
-  facet_wrap(~variable, scales = "free_x", labeller = label_wrap_gen(30)) +
+  facet_wrap(~ variable, scales = "free_x", labeller = label_wrap_gen(30)) +
   labs(x = NULL, y = "Donor strains detected per follow-up sample (%, mean)") +
   theme_minimal()
 ```
 *Table notes*
 
-Each point is one FMT recipient, and the outcome is the mean share of the donor's strains detected per follow-up sample (see the section on transfer per recipient). The correlations are Spearman rank correlations. Six characteristics were examined without adjustment for multiple testing, so the p-values are descriptive. With `r nrow(determinants)` recipients, a correlation of about `r round(qt(0.975, nrow(determinants) - 2) / sqrt(nrow(determinants) - 2 + qt(0.975, nrow(determinants) - 2)^2), 1)` is needed to reach p < 0.05, so moderate associations cannot be excluded. The characteristics of the donors take only nine different values and are shared between recipients of the same donor, so the 17 recipients are not independent for these characteristics and the p-values are too small. The dissimilarity between recipient and donor at baseline was close to 1 for almost all recipients, so it varies little. The number of strains in a baseline sample depends on both the diversity of the sample and the sequencing depth, which is why the Shannon index from MetaPhlAn is shown beside it.
+Each point is one FMT recipient, and the outcome is the mean share of the donor's strains detected per follow-up sample (see the section on transfer per recipient). The correlations are Spearman rank correlations. Six characteristics were examined without adjustment for multiple testing, so the p-values are descriptive. With `r nrow(determinants)` recipients, a correlation of about `r round(qt(0.975, nrow(determinants) - 2) / sqrt(nrow(determinants) - 2 + qt(0.975, nrow(determinants) - 2)^2), 1)` is needed to reach p < 0.05, so moderate associations cannot be excluded. The characteristics of the donors take only nine different values and are shared between recipients of the same donor, so the `r nrow(recipient_outcomes)` recipients are not independent for these characteristics and the p-values are too small. The dissimilarity between recipient and donor at baseline was close to 1 for almost all recipients, so it varies little. The number of strains in a baseline sample depends on both the diversity of the sample and the sequencing depth, which is why the Shannon index from MetaPhlAn is shown beside it.
 
 ```{r}
 #| label: baseline-strains-vs-sgbs
@@ -1174,7 +1269,7 @@ ct_sgbs <- cor.test(strains_vs_sgbs$n_baseline_strains, strains_vs_sgbs$baseline
 few_strains <- strains_vs_sgbs$n_baseline_strains <= 4
 ```
 
-The number of strains in the baseline sample (InStrain) and the number of SGBs in the baseline sample (MetaPhlAn) were correlated (Spearman rho `r sprintf("%.2f", ct_sgbs$estimate)`, `r p_text(ct_sgbs$p.value)`, n = `r nrow(strains_vs_sgbs)`). The `r sum(few_strains)` recipients with four or fewer strains at baseline had a median of `r median(strains_vs_sgbs$baseline_sgbs[few_strains])` SGBs, compared with `r median(strains_vs_sgbs$baseline_sgbs[!few_strains])` in the other recipients. A low number of strains therefore goes with a low richness in MetaPhlAn, which suggests that it reflects the biology of these recipients and not a technical limit of InStrain. This is an observation and not a test.
+The number of strains in the baseline sample (InStrain) and the number of SGBs in the baseline sample (MetaPhlAn) were correlated (Spearman rho `r sprintf("%.2f", ct_sgbs$estimate)`, `r p_text(ct_sgbs$p.value)`, n = `r nrow(strains_vs_sgbs)`). `r sum(few_strains)` `r if (sum(few_strains) == 1) "recipient" else "recipients"` with four or fewer strains at baseline had a median of `r median(strains_vs_sgbs$baseline_sgbs[few_strains])` SGBs, compared with `r median(strains_vs_sgbs$baseline_sgbs[!few_strains])` in the other recipients. A low number of strains therefore goes with a low richness in MetaPhlAn, which suggests that it reflects the biology of these recipients and not a technical limit of InStrain. This is an observation and not a test.
 
 ```{r}
 #| label: determinants-numbers
@@ -1206,10 +1301,8 @@ stopifnot(
 
 missing_patients <- setdiff(recipient_transfer$patient, clinical$patient)
 if (length(missing_patients) > 0) {
-  stop(
-    "Recipients not found in data_clean_tidy: ", paste(missing_patients, collapse = ", "),
-    ". Examples of names in data_clean_tidy: ", paste(head(clinical$patient, 3), collapse = ", ")
-  )
+  stop("Recipients not found in data_clean_tidy: ", paste(missing_patients, collapse = ", "),
+       ". Examples of names in data_clean_tidy: ", paste(head(clinical$patient, 3), collapse = ", "))
 }
 
 clinical_link <- recipient_transfer |>
@@ -1290,21 +1383,17 @@ continuous_vars <- c(
 continuous_table <- imap(continuous_vars, \(label, var) {
   d <- clinical_link |> filter(!is.na(.data[[var]]), !is.na(share_per_sample))
   if (nrow(d) < 3) {
-    return(tibble(
-      Variable = label, n = nrow(d), `Spearman rho` = NA_real_, `p (degree)` = "–",
-      `Engrafted, median (range)` = mr(d[[var]][d$engrafted == "Yes"]),
-      `Not engrafted, median (range)` = mr(d[[var]][d$engrafted == "No"]),
-      `p (yes/no)` = "–"
-    ))
+    return(tibble(Variable = label, n = nrow(d), `Spearman rho` = NA_real_, `p (degree)` = "–",
+                  `Engrafted, median (range)` = mr(d[[var]][d$engrafted == "Yes"]),
+                  `Not engrafted, median (range)` = mr(d[[var]][d$engrafted == "No"]),
+                  `p (yes/no)` = "–"))
   }
   sp <- cor.test(d[[var]], d$share_per_sample, method = "spearman", exact = FALSE)
   yes <- d[[var]][d$engrafted == "Yes"]
   no <- d[[var]][d$engrafted == "No"]
   p_yes_no <- if (length(yes) >= 3 && length(no) >= 3) {
     wilcox.test(yes, no, exact = FALSE)$p.value
-  } else {
-    NA_real_
-  }
+  } else NA_real_
   tibble(
     Variable = label,
     n = nrow(d),
@@ -1369,7 +1458,7 @@ clinical_link |>
   filter(!is.na(value)) |>
   ggplot(aes(value, share_per_sample)) +
   geom_point(colour = "#257de0", size = 2.5) +
-  facet_wrap(~variable, scales = "free_x") +
+  facet_wrap(~ variable, scales = "free_x") +
   labs(x = NULL, y = "Detected per sample, %") +
   theme_chift()
 ```
@@ -1422,10 +1511,8 @@ rif_p <- fmt_p(wilcox.test(share_per_sample ~ rifaximin, data = rif, exact = FAL
 # Antibiotics at the first FMT (the four groups, in the order of the table)
 ab <- clinical_link |>
   group_by(antibiotics_before_fmt, .drop = FALSE) |>
-  summarise(
-    n = n(), no_eng = sum(engrafted == "No"),
-    med = median(share_per_sample), .groups = "drop"
-  )
+  summarise(n = n(), no_eng = sum(engrafted == "No"),
+            med = median(share_per_sample), .groups = "drop")
 ab_txt <- paste0(ab$no_eng, " of ", ab$n)
 ab_med <- sprintf("%.1f", ab$med)
 ```
@@ -1435,7 +1522,7 @@ ab_med <- sprintf("%.1f", ab$med)
 
 `r n_eng` of the `r n_rec` recipients had at least one donor strain detected after FMT, and the mean share of the donor's strains detected per follow-up sample ranged from `r share_min` to `r share_max`%. None of the baseline characteristics was clearly related to engraftment, either as the degree of engraftment or as engraftment yes/no. Demography (age, sex, BMI), alcohol use, medication (PPI, lactulose, quinolone, beta-blocker), measures of liver function (MELD 3.0, Child-Pugh class, albumin, bilirubin, INR) and inflammatory markers (CRP, leukocytes, NLR) had weak associations with the degree of engraftment (Spearman correlations between `r rho_min` and `r rho_max`, lowest p = `r rho_p_min`).
 
-The `r n_not` recipients without detected donor strains were younger (median `r age_no` vs `r age_yes` years) and had a higher neutrophil-to-lymphocyte ratio (median `r nlr_no` vs `r nlr_yes`, p = `r nlr_p`), but this rests on `r n_not` patients, and the one with the highest leukocyte count had a leukocyte count of `r wbc_highest`, a CRP of `r crp_highest` and a MELD 3.0 score of `r meld_highest`. Recipients on rifaximin at baseline (n = `r n_rif`) tended to have a lower degree of engraftment (median `r rif_yes` vs `r rif_no`, p = `r rif_p`).
+The `r n_not` recipients without detected donor strains were `r if (isTRUE(as.numeric(age_no) < as.numeric(age_yes))) "younger" else "older"` (median `r age_no` vs `r age_yes` years) and had a `r if (isTRUE(as.numeric(nlr_no) > as.numeric(nlr_yes))) "higher" else "lower"` neutrophil-to-lymphocyte ratio (median `r nlr_no` vs `r nlr_yes`, p = `r nlr_p`), but this rests on `r n_not` patients, and the one with the highest leukocyte count had a leukocyte count of `r wbc_highest`, a CRP of `r crp_highest` and a MELD 3.0 score of `r meld_highest`. Recipients on rifaximin at baseline (n = `r n_rif`) `r if (isTRUE(as.numeric(rif_yes) < as.numeric(rif_no))) "tended to have a lower" else "did not have a lower"` degree of engraftment (median `r rif_yes` vs `r rif_no`, p = `r rif_p`).
 
 Antibiotics at the first FMT are described in four groups, which are too small to test. `r ab_txt[1]` recipients with ongoing antibiotics at the first FMT had no engraftment (median `r ab_med[1]`% of the donor's strains detected per sample), compared with `r ab_txt[2]` who had stopped antibiotics 0–7 days before (median `r ab_med[2]`%), `r ab_txt[3]` with rifaximin only (median `r ab_med[3]`%) and `r ab_txt[4]` without registered antibiotics (median `r ab_med[4]`%). The group that stopped shortly before the FMT did therefore not have higher engraftment.
 
@@ -1464,13 +1551,9 @@ to_window <- \(v) factor(
 )
 # Yes if registered at any visit in the window, No if registered as absent, otherwise missing
 window_flag <- \(x) {
-  if (any(x == "Yes", na.rm = TRUE)) {
-    "Yes"
-  } else if (any(x == "No", na.rm = TRUE)) {
-    "No"
-  } else {
-    NA_character_
-  }
+  if (any(x == "Yes", na.rm = TRUE)) "Yes"
+  else if (any(x == "No", na.rm = TRUE)) "No"
+  else NA_character_
 }
 
 # Engraftment at each visit: share of the donor's strains detected in the sample
@@ -1480,10 +1563,8 @@ visit_share <- visit_level |>
   left_join(recipient_transfer |> select(patient, donor_strains), by = "patient") |>
   transmute(patient, visit, donor_derived, share_visit = 100 * donor_derived / donor_strains)
 
-stopifnot(
-  "More than one row per recipient and visit in visit_level" =
-    !anyDuplicated(visit_share[c("patient", "visit")])
-)
+stopifnot("More than one row per recipient and visit in visit_level" =
+            !anyDuplicated(visit_share[c("patient", "visit")]))
 
 # The mean over the visits must equal the engraftment measure used in the earlier sections
 share_check <- visit_share |>
@@ -1492,10 +1573,8 @@ share_check <- visit_share |>
   left_join(recipient_transfer |> select(patient, share_per_sample), by = "patient")
 bad <- abs(share_check$mean_share - share_check$share_per_sample) > 0.1
 if (any(bad)) {
-  stop(
-    "Engraftment per visit does not match the measure in the earlier sections for: ",
-    paste(share_check$patient[bad], collapse = ", ")
-  )
+  stop("Engraftment per visit does not match the measure in the earlier sections for: ",
+       paste(share_check$patient[bad], collapse = ", "))
 }
 
 # Antibiotics and alcohol at each visit (recipients only)
@@ -1524,10 +1603,8 @@ exposures <- followup_recipients |>
 engraftment <- visit_share |>
   mutate(window = to_window(visit)) |>
   group_by(patient, window) |>
-  summarise(
-    samples = n(), share = mean(share_visit), engrafted = any(donor_derived > 0),
-    .groups = "drop"
-  )
+  summarise(samples = n(), share = mean(share_visit), engrafted = any(donor_derived > 0),
+            .groups = "drop")
 
 window_data <- expand_grid(
   patient = recipient_transfer$patient,
@@ -1553,10 +1630,8 @@ visit_share |>
 window_data |>
   select(patient, window, share, antibiotics, alcohol) |>
   mutate(share = round(share, 1)) |>
-  pivot_wider(
-    names_from = window, values_from = c(share, antibiotics, alcohol),
-    names_glue = "{.value}_{window}"
-  ) |>
+  pivot_wider(names_from = window, values_from = c(share, antibiotics, alcohol),
+              names_glue = "{.value}_{window}") |>
   left_join(recipient_transfer |> select(patient, share_per_sample), by = "patient") |>
   arrange(desc(share_per_sample)) |>
   transmute(
@@ -1572,20 +1647,30 @@ window_data |>
     "Antibiotics: ", tolower(ab_label)
   ))
 
-# Engraftment over time with antibiotics in the interval before each visit
+```
+
+```{r}
+#| label: engraftment-over-time-plot
+#| fig-width: 8
+#| fig-height: 5
+#| fig-cap: "Share of the donor's strains detected in each recipient's faecal samples over time, by antibiotics in the interval before each visit."
+#| fig-alt: "Line plot of the share of donor strains detected per sample at visits V1 to V5, one grey line per recipient, with filled circles where antibiotics were registered in the interval, open circles where not, and crosses where unknown."
+
 visit_share |>
   left_join(followup_recipients |> select(patient, visit, antibiotics_visit), by = c("patient", "visit")) |>
   ggplot(aes(visit, share_visit, group = patient)) +
   geom_line(colour = "grey75") +
   geom_point(aes(shape = antibiotics_visit), colour = "#257de0", size = 2.5) +
-  scale_shape_manual(
-    values = c(Yes = 16, No = 1), na.value = 4,
-    name = "Antibiotics\nin the interval"
-  ) +
+  scale_shape_manual(values = c(Yes = 16, No = 1), na.value = 4,
+                     name = "Antibiotics\nin the interval") +
   scale_x_continuous(breaks = 1:5, labels = paste0("V", 1:5)) +
   labs(x = NULL, y = "Donor strains detected per sample, %") +
   theme_chift()
 ```
+*Figure notes*
+
+Each line is one recipient, and each point is a faecal sample at visits V1 to V5. The vertical axis is the share of the donor's strains detected in the sample. A filled circle means that antibiotics were registered in the interval before the visit, an open circle that none were, and a cross that it was not registered. Antibiotics are counted `r if (count_rifaximin) "including" else "not including"` rifaximin.
+
 
 ```{r}
 #| label: exposure-comparisons
@@ -1601,9 +1686,7 @@ window_compare <- \(data, window_name, var, label) {
   p_degree <- if (enough) wilcox.test(groups[[1]]$share, groups[[2]]$share, exact = FALSE)$p.value else NA_real_
   p_yes_no <- if (enough) {
     fisher.test(matrix(c(eng[1], n[1] - eng[1], eng[2], n[2] - eng[2]), nrow = 2))$p.value
-  } else {
-    NA_real_
-  }
+  } else NA_real_
   tibble(
     Period = c(window_name, ""),
     Exposure = c(label, ""),
@@ -1628,10 +1711,8 @@ map(window_levels, \(w) {
 # Change in engraftment from V1 to V2 (recipients with a sample at both visits)
 exposures_wide <- exposures |>
   filter(window %in% c("V1", "V2")) |>
-  pivot_wider(
-    names_from = window, values_from = c(antibiotics, alcohol),
-    names_glue = "{.value}_{window}"
-  )
+  pivot_wider(names_from = window, values_from = c(antibiotics, alcohol),
+              names_glue = "{.value}_{window}")
 
 v1_v2 <- visit_share |>
   filter(visit %in% 1:2) |>
@@ -1671,10 +1752,8 @@ bind_rows(
   change_compare("antibiotics_V2", "Antibiotics from V1 to V2"),
   change_compare("alcohol_V2", "Alcohol use at V2")
 ) |>
-  knitr::kable(caption = paste0(
-    "Change in engraftment from V1 to V2 by antibiotics and alcohol. Antibiotics: ",
-    tolower(ab_label)
-  ))
+  knitr::kable(caption = paste0("Change in engraftment from V1 to V2 by antibiotics and alcohol. Antibiotics: ",
+                                tolower(ab_label)))
 ```
 *Table notes*
 
@@ -1686,19 +1765,17 @@ Engraftment in a period is the share of the donor's strains detected in the faec
 #| label: antibiotics-per-recipient
 #| fig-width: 10
 #| fig-height: 14
+#| fig-cap: "Donor strains detected and antibiotic courses in each recipient with antibiotics after the first FMT."
+#| fig-alt: "One panel per recipient: the number of donor strains detected in each faecal sample over time as a blue line, with antibiotic courses drawn as coloured bars below the zero line."
 
-stopifnot(
-  "Re-render the patients report: antibiotics_followup is missing in data_clean_tidy" =
-    "antibiotics_followup" %in% names(data_clean_tidy)
-)
+stopifnot("Re-render the patients report: antibiotics_followup is missing in data_clean_tidy" =
+            "antibiotics_followup" %in% names(data_clean_tidy))
 
 # Day of each visit and of each faecal sample (days since the first FMT)
 visit_days <- data_clean_tidy$followup |>
   filter(patient %in% recipient_transfer$patient) |>
-  transmute(patient, visit,
-    visit_day = days_since_fmt1,
-    sample_day = coalesce(faecal_days_since_fmt1, days_since_fmt1)
-  )
+  transmute(patient, visit, visit_day = days_since_fmt1,
+            sample_day = coalesce(faecal_days_since_fmt1, days_since_fmt1))
 
 # Antibacterial courses of the recipients. Courses without dates are placed at the visit
 courses <- data_clean_tidy$antibiotics_followup |>
@@ -1720,10 +1797,8 @@ if (count_rifaximin) {
     filter(patient %in% recipient_transfer$patient, rifaximin == "Yes") |>
     select(patient, visit) |>
     inner_join(visit_days |> select(patient, visit, visit_day), by = c("patient", "visit")) |>
-    transmute(patient, visit,
-      drug = "Rifaximin", class = "rifaximin",
-      date_type = "at visit", x0 = visit_day, x1 = visit_day
-    )
+    transmute(patient, visit, drug = "Rifaximin", class = "rifaximin",
+              date_type = "at visit", x0 = visit_day, x1 = visit_day)
   courses <- bind_rows(courses, rifaximin_visits)
 }
 
@@ -1732,9 +1807,7 @@ plot_patients <- union(
   courses$patient,
   followup_recipients$patient[followup_recipients$antibiotics_visit %in% "Yes"]
 )
-patient_order <- recipient_transfer |>
-  arrange(desc(share_per_sample)) |>
-  pull(patient)
+patient_order <- recipient_transfer |> arrange(desc(share_per_sample)) |> pull(patient)
 plot_patients <- patient_order[patient_order %in% plot_patients]
 
 # Panel titles show the number of strains in the recipient's donor
@@ -1775,57 +1848,49 @@ visit_lines <- visit_days |>
 
 ggplot() +
   geom_hline(yintercept = 0, colour = "grey85") +
-  geom_vline(
-    data = visit_lines, aes(xintercept = visit_day),
-    colour = "grey88", linetype = "dashed"
-  ) +
-  geom_text(
-    data = visit_lines, aes(x = visit_day, label = label),
-    y = Inf, vjust = 1.4, size = 2.5, colour = "grey50", check_overlap = TRUE
-  ) +
+  geom_vline(data = visit_lines, aes(xintercept = visit_day),
+             colour = "grey88", linetype = "dashed") +
+  geom_text(data = visit_lines, aes(x = visit_day, label = label),
+            y = Inf, vjust = 1.4, size = 2.5, colour = "grey50", check_overlap = TRUE) +
   geom_line(data = engr, aes(sample_day, donor_derived), colour = "#257de0") +
   geom_point(data = engr, aes(sample_day, donor_derived), colour = "#257de0", size = 2) +
-  geom_segment(
-    data = filter(courses, date_type == "dates"),
-    aes(x = x0, xend = x1, y = y, yend = y, colour = class),
-    linewidth = 2.2, lineend = "round"
-  ) +
-  geom_point(
-    data = filter(courses, date_type != "dates"),
-    aes(x0, y, colour = class, shape = date_type), size = 2.5
-  ) +
-  geom_text(
-    data = filter(courses, class != "rifaximin"),
-    aes(x = x1, y = y, label = drug),
-    hjust = 0, nudge_x = 4, size = 2.2, colour = "grey30"
-  ) +
-  scale_shape_manual(
-    values = c("start only" = 17, "no date" = 4, "at visit" = 18),
-    name = "Course without full dates"
-  ) +
+  geom_segment(data = filter(courses, date_type == "dates"),
+               aes(x = x0, xend = x1, y = y, yend = y, colour = class),
+               linewidth = 2.2, lineend = "round") +
+  geom_point(data = filter(courses, date_type != "dates"),
+             aes(x0, y, colour = class, shape = date_type), size = 2.5) +
+  geom_text(data = filter(courses, class != "rifaximin"),
+            aes(x = x1, y = y, label = drug),
+            hjust = 0, nudge_x = 4, size = 2.2, colour = "grey30") +
+  scale_shape_manual(values = c("start only" = 17, "no date" = 4, "at visit" = 18),
+                     name = "Course without full dates") +
   scale_colour_discrete(name = "Antibiotic class") +
   scale_x_continuous(breaks = seq(0, 360, 90), expand = expansion(mult = c(0.02, 0.25))) +
   scale_y_continuous(breaks = \(lim) seq(0, ceiling(lim[2]), by = max(1, ceiling(lim[2] / 4)))) +
-  facet_wrap(~patient, ncol = 3, scales = "free_y") +
-  labs(
-    x = "Days since the first FMT",
-    y = "Number of donor strains detected in the sample"
-  ) +
+  facet_wrap(~ patient, ncol = 3, scales = "free_y") +
+  labs(x = "Days since the first FMT",
+       y = "Number of donor strains detected in the sample") +
   theme_chift()
+```
+*Figure notes*
+
+Each panel is one recipient with antibiotics after the first FMT, and the title shows the number of strains in the recipient's donor. The blue line is the number of the donor's strains detected in each faecal sample, and the y-axis differs between the panels. The coloured bars below the zero line are antibiotic courses (one line per course) from the free text in REDCap. A triangle is a course with a start date but no end date, and a cross is a course without dates, placed at the visit where it was registered. When count_rifaximin is TRUE, rifaximin is shown as a diamond at each visit where it was registered. Dashed lines are the visits. Antifungal and antiviral drugs and topical treatment are not shown.
+
+```{r}
+#| label: antibiotics-courses-table
 
 courses |>
   arrange(patient, x0) |>
-  transmute(
-    Patient = as.character(patient), Visit = paste0("V", visit), Drug = drug,
-    Class = class, Start = start, End = end,
-    `Days from first FMT, start` = days_start_after_fmt1,
-    `Days from first FMT, end` = days_end_after_fmt1
-  ) |>
+  transmute(Patient = as.character(patient), Visit = paste0("V", visit), Drug = drug,
+            Class = class, Start = start, End = end,
+            `Days from first FMT, start` = days_start_after_fmt1,
+            `Days from first FMT, end` = days_end_after_fmt1) |>
   knitr::kable(caption = "Antibiotic courses of the recipients shown in the figure")
 ```
 *Table notes*
 
-Each panel is one recipient with antibiotics after the first FMT. The title shows the number of strains in the recipient's donor. The blue line is the number of the donor's strains detected in each faecal sample. The y-axis differs between the panels. The coloured bars below the zero line are antibiotic courses (one line per course) from the free text in REDCap. A triangle is a course with a start date but no end date, and a cross is a course without dates, placed at the visit where it was registered. When count_rifaximin is TRUE, rifaximin is shown as a diamond at each visit where it was registered. Dashed lines are the visits. Antifungal and antiviral drugs and topical treatment are not shown.
+The table lists the courses shown in the figure, with the dates registered in REDCap and the number of days from the first FMT.
+
 
 ```{r}
 #| label: summary-values-9
@@ -1842,14 +1907,8 @@ grp <- \(w, var) {
     n_yes = nrow(y), eng_yes = sum(y$engrafted), med_yes = med(y$share),
     n_no = nrow(n), eng_no = sum(n$engrafted), med_no = med(n$share),
     p_deg = if (enough) fmt_p(wilcox.test(y$share, n$share, exact = FALSE)$p.value) else "not tested",
-    p_yn = if (enough) {
-      fmt_p(fisher.test(matrix(c(
-        sum(y$engrafted), nrow(y) - sum(y$engrafted),
-        sum(n$engrafted), nrow(n) - sum(n$engrafted)
-      ), nrow = 2))$p.value)
-    } else {
-      "not tested"
-    }
+    p_yn = if (enough) fmt_p(fisher.test(matrix(c(sum(y$engrafted), nrow(y) - sum(y$engrafted),
+                                                  sum(n$engrafted), nrow(n) - sum(n$engrafted)), nrow = 2))$p.value) else "not tested"
   )
 }
 ab1 <- grp("V1", "antibiotics")
@@ -1892,11 +1951,9 @@ The markers are compared with the degree of engraftment (the mean share of the d
 ```{r}
 #| label: marker-changes
 
-markers <- c(
-  meld3 = "MELD 3.0", albumin = "Albumin, g/L", bilirubin = "Bilirubin, µmol/L",
-  inr = "INR", crp = "CRP, mg/L", leukocytes = "Leukocytes, 10^9/L",
-  nlr = "Neutrophil-to-lymphocyte ratio"
-)
+markers <- c(meld3 = "MELD 3.0", albumin = "Albumin, g/L", bilirubin = "Bilirubin, µmol/L",
+             inr = "INR", crp = "CRP, mg/L", leukocytes = "Leukocytes, 10^9/L",
+             nlr = "Neutrophil-to-lymphocyte ratio")
 
 baseline_values <- clinical_link |>
   select(patient, share_per_sample, all_of(names(markers))) |>
@@ -1928,19 +1985,15 @@ rho_table <- marker_change |>
   filter(!is.na(change)) |>
   group_by(marker, visit) |>
   group_modify(\(d, key) {
-    if (nrow(d) < 5) {
-      return(tibble(n = nrow(d), rho = NA_real_, p = NA_real_))
-    }
+    if (nrow(d) < 5) return(tibble(n = nrow(d), rho = NA_real_, p = NA_real_))
     r <- suppressWarnings(cor.test(d$change, d$share_per_sample, method = "spearman", exact = FALSE))
     tibble(n = nrow(d), rho = unname(r$estimate), p = r$p.value)
   }) |>
   ungroup()
 
 rho_table |>
-  mutate(
-    visit = paste0("V", visit),
-    text = if_else(is.na(rho), "–", sprintf("%.2f", rho))
-  ) |>
+  mutate(visit = paste0("V", visit),
+         text = if_else(is.na(rho), "–", sprintf("%.2f", rho))) |>
   select(marker, visit, text) |>
   pivot_wider(names_from = visit, values_from = text) |>
   knitr::kable(caption = "Spearman correlation between the degree of engraftment and the change from baseline")
@@ -1958,11 +2011,9 @@ marker_change |>
   geom_hline(yintercept = 0, colour = "grey85") +
   geom_line(linewidth = 0.5) +
   geom_point(size = 1.8) +
-  facet_wrap(~marker, scales = "free_y") +
-  scale_colour_gradient(
-    low = "grey70", high = "#257de0",
-    name = "Donor strains\ndetected per sample, %"
-  ) +
+  facet_wrap(~ marker, scales = "free_y") +
+  scale_colour_gradient(low = "grey70", high = "#257de0",
+                        name = "Donor strains\ndetected per sample, %") +
   scale_x_continuous(breaks = 1:5, labels = paste0("V", 1:5)) +
   labs(x = NULL, y = "Change from baseline") +
   theme_chift()
@@ -1977,10 +2028,8 @@ The degree of engraftment is a summary over the whole follow-up, whereas the cha
 n_tests <- sum(!is.na(rho_table$p))
 n_sig <- sum(rho_table$p < 0.05, na.rm = TRUE)
 expected <- round(0.05 * n_tests, 1)
-low <- rho_table |>
-  filter(!is.na(p)) |>
-  slice_min(p, n = 1, with_ties = FALSE)
-low_marker <- tolower(as.character(low$marker))
+low <- rho_table |> filter(!is.na(p)) |> slice_min(p, n = 1, with_ties = FALSE)
+low_marker <- sub(",.*$", "", tolower(as.character(low$marker)))
 low_visit <- paste0("V", low$visit)
 low_rho <- sprintf("%.2f", low$rho)
 low_p <- fmt_p(low$p)
@@ -2002,10 +2051,8 @@ change_all <- data_clean_tidy$followup |>
   transmute(patient, visit, meld3 = meld3_own, albumin, bilirubin, inr, crp, leukocytes, nlr) |>
   pivot_longer(all_of(names(markers)), names_to = "marker", values_to = "value") |>
   inner_join(baseline_all, by = c("patient", "marker")) |>
-  mutate(
-    change = value - baseline,
-    marker = factor(marker, levels = names(markers), labels = markers)
-  ) |>
+  mutate(change = value - baseline,
+         marker = factor(marker, levels = names(markers), labels = markers)) |>
   filter(!is.na(change))
 
 # Median change from baseline by group and visit
@@ -2020,16 +2067,14 @@ change_all |>
 # Median and interquartile range
 change_summary <- change_all |>
   group_by(marker, arm, visit) |>
-  summarise(
-    median = median(change), q25 = quantile(change, 0.25), q75 = quantile(change, 0.75),
-    .groups = "drop"
-  )
+  summarise(median = median(change), q25 = quantile(change, 0.25), q75 = quantile(change, 0.75),
+            .groups = "drop")
 
 ggplot(change_summary, aes(visit, median, colour = arm, group = arm)) +
   geom_hline(yintercept = 0, colour = "grey85") +
   geom_line(position = position_dodge(width = 0.3)) +
   geom_pointrange(aes(ymin = q25, ymax = q75), position = position_dodge(width = 0.3), size = 0.4) +
-  facet_wrap(~marker, scales = "free_y") +
+  facet_wrap(~ marker, scales = "free_y") +
   scale_colour_manual(values = arm_colours[c("FMT", "Placebo")], name = NULL) +
   scale_x_continuous(breaks = 1:5, labels = paste0("V", 1:5)) +
   labs(x = NULL, y = "Change from baseline, median and interquartile range") +
@@ -2103,8 +2148,7 @@ outcome_link |>
     `Follow-up, days` = follow_up_days,
     Death = if_else(is.na(days_to_death), "–", as.character(round(days_to_death))),
     Decompensation = if_else(is.na(days_to_first_decompensation), "–",
-      as.character(round(days_to_first_decompensation))
-    ),
+                             as.character(round(days_to_first_decompensation))),
     Infection = infection,
     TIPS = tips,
     `Liver transplantation` = ltx
@@ -2196,9 +2240,7 @@ stopifnot("donor_data_simple.rds was not found: run the donor script first" = fi
 parse_units <- \(x) {
   x <- str_replace(as.character(x), ",", ".")
   map_dbl(x, \(s) {
-    if (is.na(s)) {
-      return(NA_real_)
-    }
+    if (is.na(s)) return(NA_real_)
     parts <- suppressWarnings(as.numeric(str_split(s, "-")[[1]]))
     if (anyNA(parts)) NA_real_ else mean(parts)
   })
@@ -2261,10 +2303,8 @@ donor_vars <- c(
 donor_cor <- imap(donor_vars, \(label, var) {
   d <- donor_level |> filter(!is.na(.data[[var]]))
   ct <- cor.test(d[[var]], d$median_share, method = "spearman", exact = FALSE)
-  tibble(
-    Variable = var, Characteristic = label, n = nrow(d),
-    rho = unname(ct$estimate), p = ct$p.value
-  )
+  tibble(Variable = var, Characteristic = label, n = nrow(d),
+         rho = unname(ct$estimate), p = ct$p.value)
 }) |>
   list_rbind()
 
@@ -2281,14 +2321,14 @@ donor_level |>
   geom_text(aes(label = donor_no), vjust = -1.2, size = 3, colour = "grey30") +
   scale_size_continuous(range = c(2, 5), breaks = 1:4, name = "Recipients") +
   scale_y_continuous(expand = expansion(mult = c(0.05, 0.12))) +
-  facet_wrap(~variable, scales = "free_x") +
+  facet_wrap(~ variable, scales = "free_x") +
   labs(x = NULL, y = "Detected per sample, % (median of the donor's recipients)") +
   theme_chift()
 ```
 
 *Table notes*
 
-Each point is one donor (the number is the donor), and the size shows the number of recipients. The outcome is the median over the donor's recipients of the mean share of the donor's strains detected per follow-up sample. With `r nrow(donor_level)` donors, the correlations are descriptive, and only a very strong association could be detected. Age is calculated at the date of the donor's questionnaire. The weekly alcohol intake was written as text in the questionnaire, and the midpoint was used for ranges. `r sum(donor_level$smoking == "Yes")` donors smoked and `r sum(donor_level$sex == "Female")` were female, so sex and smoking are described and not tested. `r sum(donor_level$recipients == 1)` of the `r nrow(donor_level)` donors have only one recipient, so the effect of the donor cannot be separated from the effect of the recipient. The Shannon index and the number of strains of the donors were also examined at recipient level in the section on what determines how much is transferred.
+Each point is one donor (the number is the donor), and the size shows the number of recipients. The outcome is the median over the donor's recipients of the mean share of the donor's strains detected per follow-up sample. With `r nrow(donor_level)` donors, the correlations are descriptive, and only a very strong association could be detected. Age is calculated at the date of the donor's questionnaire. The weekly alcohol intake was written as text in the questionnaire, and the midpoint was used for ranges. `r sum(donor_level$smoking == "Yes")` `r if (sum(donor_level$smoking == "Yes") == 1) "donor" else "donors"` smoked and `r sum(donor_level$sex == "Female")` were female, so sex and smoking are described and not tested. `r sum(donor_level$recipients == 1)` of the `r nrow(donor_level)` donors have only one recipient, so the effect of the donor cannot be separated from the effect of the recipient. The Shannon index and the number of strains of the donors were also examined at recipient level in the section on what determines how much is transferred.
 
 ```{r}
 #| label: summary-values-12
@@ -2324,29 +2364,31 @@ rho_alcohol <- sprintf("%.2f", dc("alcohol_units")$rho)
 None of the five donor characteristics (age, BMI, alcohol, number of strains and Shannon index) was clearly related to the share of donor strains detected per sample in the donor's recipients (Spearman correlations between `r rho_d_min` and `r rho_d_max`, lowest p = `r p_d_min`, n = `r n_donors` donors). The Shannon index varied little between the donors (`r shannon_min` to `r shannon_max`). It showed the largest correlation (rho `r rho_shannon`, p = `r p_shannon`), in the same direction as in the recipient-level analysis, but with `r n_donors` donors this cannot be separated from chance. Donor `r top_no` had the highest value (`r top_share`%), based on `r top_n` `r if (top_n == 1) "recipient" else "recipients"`, and `r n_single` of the `r n_donors` donors have only one recipient, so the effect of the donor cannot be separated from the effect of the recipient. Donor `r smoker_no` was `r if (nrow(smoker) == 1) "the only smoker" else "a smoker"` and had an alcohol intake of `r smoker_alcohol` units per week, and the recipients of this donor had `r smoker_share_min` to `r smoker_share_max`% of his strains detected per sample. The correlation with alcohol (rho `r rho_alcohol`) is influenced by this donor, so it cannot be interpreted as an effect of alcohol. The analysis is exploratory, and the p-values are not adjusted for multiple testing.
 
 # Is the sequenced donor sample the donation the recipients received?
-The donor sample that was sequenced comes from one donation. Some recipients received FMT from this donation, and others from the same donor but another donation. If the donations differ, the strains in the donor sample are not exactly the strains the recipient received, which can lower the measured engraftment.
+The donor sample that was sequenced comes from one donation. Some recipients received FMT from this donation, and others from the same donor but another donation. If the donations differ, the strains in the donor sample are not exactly the strains the recipient received, which can lower the measured engraftment. The difference between the donation received and the sequenced donation is measured in days between the two donation dates. Donations from the same donor that were made within 30 days of each other were taken to belong to the same donation round.
 
 ```{r}
 #| label: donation-match
-#| fig-width: 8
+#| fig-width: 7
 #| fig-height: 4.5
 
 donations_file <- file.path(derived_dir, "donations_received.rds")
 stopifnot("donations_received.rds was not found: render the donor report first" = file.exists(donations_file))
 donations_received <- readRDS(donations_file)
 
-# Number of FMT treatments given and the date of the first, from REDCap
+# Days within which two donations from the same donor belong to the same donation round
+round_days <- 30
+
+# Number of FMT treatments given, from REDCap
 # (three donations were prepared for every patient, whatever the number of treatments)
 n_doses <- data_clean_tidy$fmt_dates |>
   transmute(
     patient = paste0("Pt", id),
-    n_doses = rowSums(!is.na(across(c(fmt1_date, fmt2_date, fmt3_date)))),
-    fmt1_date = as.Date(fmt1_date)
+    n_doses = rowSums(!is.na(across(c(fmt1_date, fmt2_date, fmt3_date))))
   )
 
 # The doses the patient received: the first tap numbers, as many as the number of treatments
 dose_taps <- donations_received |>
-  inner_join(n_doses |> select(patient, n_doses), by = "patient") |>
+  inner_join(n_doses, by = "patient") |>
   filter(slot <= n_doses)
 
 stopifnot(
@@ -2354,32 +2396,28 @@ stopifnot(
     all(recipient_transfer$Donor %in% donations_received$Donor[donations_received$is_sequenced]),
   "Every recipient must have treatment dates in REDCap and a tap number" =
     all(recipient_transfer$patient %in% n_doses$patient) &&
-      all(recipient_transfer$patient %in% dose_taps$patient)
+    all(recipient_transfer$patient %in% dose_taps$patient)
 )
 
 # Recipients with fewer registered tap numbers than treatments (the missing ones were assumed)
 assumed_taps <- donations_received |>
   distinct(patient, taps_registered) |>
-  inner_join(n_doses |> select(patient, n_doses), by = "patient") |>
+  inner_join(n_doses, by = "patient") |>
   filter(patient %in% recipient_transfer$patient, taps_registered < n_doses)
 n_assumed <- nrow(assumed_taps)
 
-# Time from the donation of the first dose to the first FMT
-storage <- dose_taps |>
-  filter(slot == 1) |>
-  left_join(n_doses |> select(patient, fmt1_date), by = "patient") |>
-  transmute(patient, days_to_fmt = as.numeric(fmt1_date - donation_date))
-
+# Per recipient: doses from the sequenced donation, and the largest difference in days
+# between a donation the recipient received and the sequenced donation
 recipient_match <- dose_taps |>
   group_by(patient) |>
   summarise(
     doses = n(),
     analysed_doses = sum(is_sequenced),
-    days_from_analysed = days_from_sequenced[which.max(abs(days_from_sequenced))],
+    largest_days = max(abs(days_from_sequenced)),
     .groups = "drop"
   ) |>
-  left_join(storage, by = "patient") |>
   mutate(
+    within_round = largest_days <= round_days,
     group = factor(
       case_when(
         analysed_doses == doses ~ "All doses",
@@ -2403,6 +2441,19 @@ stopifnot(
   "One row per recipient" = !anyDuplicated(donation_link$patient)
 )
 
+# Per donor
+donation_link |>
+  group_by(Donor = donor_no) |>
+  summarise(
+    Recipients = n(),
+    `Largest difference, days` = max(largest_days),
+    `Recipients within 30 days, n` = sum(within_round),
+    `Detected per sample, median (range)` = median_range(share_per_sample, 1),
+    .groups = "drop"
+  ) |>
+  knitr::kable(caption = "Difference in days between the donations received and the sequenced donation, by donor")
+
+# Per recipient
 donation_link |>
   arrange(donor_no, patient) |>
   transmute(
@@ -2410,8 +2461,8 @@ donation_link |>
     Recipient = patient,
     `FMT doses` = doses,
     `Doses from the sequenced donation` = analysed_doses,
-    `Days to the sequenced donation (largest difference)` = days_from_analysed,
-    `Days from donation to first FMT` = days_to_fmt,
+    `Days to the sequenced donation (largest difference)` = largest_days,
+    `Within 30 days` = if_else(within_round, "Yes", "No"),
     `Detected per sample, %` = round(share_per_sample, 1)
   ) |>
   knitr::kable(caption = "Donation received by each recipient, compared with the sequenced donation")
@@ -2432,41 +2483,27 @@ all_vs_other <- donation_link |>
 p_all_degree <- wilcox.test(share_per_sample ~ all_doses, data = all_vs_other, exact = FALSE)$p.value
 p_all_yesno <- fisher.test(table(all_vs_other$all_doses, all_vs_other$engrafted))$p.value
 
+days_cor <- cor.test(donation_link$largest_days, donation_link$share_per_sample,
+                     method = "spearman", exact = FALSE)
+
 donation_link |>
-  ggplot(aes(factor(donor_no), share_per_sample, shape = group)) +
-  geom_point(
-    colour = arm_colours[["FMT"]], size = 3,
-    position = position_jitter(width = 0.12, height = 0, seed = 1)
-  ) +
-  scale_shape_manual(
-    values = c("All doses" = 16, "Some doses" = 10, "No doses" = 1),
-    name = "Doses from the\nsequenced donation"
-  ) +
-  labs(x = "Donor", y = "Detected per sample, %") +
+  ggplot(aes(largest_days, share_per_sample, shape = group)) +
+  geom_vline(xintercept = round_days, linetype = "dashed", colour = "grey60") +
+  geom_point(colour = arm_colours[["FMT"]], size = 3) +
+  scale_shape_manual(values = c("All doses" = 16, "Some doses" = 10, "No doses" = 1),
+                     name = "Doses from the\nsequenced donation") +
+  scale_x_continuous(trans = "pseudo_log", breaks = c(0, 10, 30, 100, 300, 1000)) +
+  labs(x = "Days to the sequenced donation (largest difference, logarithmic scale)",
+       y = "Detected per sample, %") +
   theme_chift()
 ```
 *Table notes*
 
-The sequenced donation is the donation whose sample was sequenced for the donor (one per donor). The number of doses (one to three) is taken from the treatment dates in REDCap, and the tap numbers of the doses from the donor linking file: dose 1 is the first tap number, dose 2 the second, and so on. For `r n_assumed` recipients, fewer tap numbers were registered than treatments given. A missing tap number was assumed to be the same as for the dose before, and for a recipient with no tap number registered, the sequenced donation was assumed. Some recipients received doses from different donations. All doses means that every dose was from the sequenced donation, Some doses that at least one was, and No doses that none was. The days are the largest difference between the date of a donation the recipient received and the date of the sequenced donation. Each point in the figure is a recipient, and the figure shows recipients of the same donor next to each other, so the difference between recipients of the same donor can be seen. The groups are small, and the comparison of recipients with all doses from the sequenced donation against the others (degree of engraftment p = `r fmt_p(p_all_degree)`, engraftment yes/no p = `r fmt_p(p_all_yesno)`) is descriptive and not corrected for anything. The donors are not equally represented in the groups, so the comparison can partly reflect the donor.
+The sequenced donation is the donation whose sample was sequenced for the donor (one per donor). The number of doses (one to three) is taken from the treatment dates in REDCap, and the tap numbers of the doses from the donor linking file: dose 1 is the first tap number, dose 2 the second, and so on. For `r n_assumed` recipients, fewer tap numbers were registered than treatments given. A missing tap number was assumed to be the same as for the dose before, and for a recipient with no tap number registered, the sequenced donation was assumed. The days are the largest difference between the date of a donation the recipient received and the date of the sequenced donation, and within `r round_days` days means that all donations received were from the same donation round as the sequenced donation. Some recipients received doses from different donations. All doses means that every dose was from the sequenced donation, Some doses that at least one was, and No doses that none was. The groups are small, and the comparison of recipients with all doses from the sequenced donation against the others (degree of engraftment p = `r fmt_p(p_all_degree)`, engraftment yes/no p = `r fmt_p(p_all_yesno)`) is descriptive and not corrected for anything. The donors are not equally represented in the groups, so the comparison can partly reflect the donor.
 
-```{r}
-#| label: donation-storage
-#| fig-width: 6
-#| fig-height: 4
-
-storage_cor <- cor.test(donation_link$days_to_fmt, donation_link$share_per_sample,
-  method = "spearman", exact = FALSE
-)
-
-donation_link |>
-  ggplot(aes(days_to_fmt, share_per_sample)) +
-  geom_point(colour = arm_colours[["FMT"]], shape = 16, size = 2.5) +
-  labs(x = "Days from donation to first FMT", y = "Detected per sample, %") +
-  theme_chift()
-```
 *Figure notes*
 
-Each point is one recipient. The donations were prepared in advance, so the time from donation to the first FMT differs between the recipients. The Spearman correlation between this time and the share of donor strains detected per sample was `r round(storage_cor$estimate, 2)` (p = `r fmt_p(storage_cor$p.value)`, n = `r nrow(donation_link)`). The recipients of the same donor have similar times, so the recipients are not independent, and the result is descriptive.
+Each point is one recipient, and the dashed line marks `r round_days` days. The horizontal axis is logarithmic, so that both small and large differences can be seen. The Spearman correlation between the difference in days and the share of donor strains detected per sample was `r round(days_cor$estimate, 2)` (p = `r fmt_p(days_cor$p.value)`, n = `r nrow(donation_link)`). The recipients of the same donor have similar differences, so the recipients are not independent, and the result is descriptive.
 
 ```{r}
 #| label: summary-values-13
@@ -2495,17 +2532,47 @@ within <- donation_link |>
 n_within <- nrow(within)
 n_within_higher <- sum(within$diff > 0)
 
-storage_min <- min(donation_link$days_to_fmt)
-storage_max <- max(donation_link$days_to_fmt)
-storage_med <- round(median(donation_link$days_to_fmt))
-rho_storage <- sprintf("%.2f", storage_cor$estimate)
-p_storage <- fmt_p(storage_cor$p.value)
-storage_dir <- if (storage_cor$estimate < 0) "lower" else "higher"
+# Recipients whose donations were not from the same round as the sequenced donation
+beyond <- donation_link |> filter(!within_round)
+n_beyond <- nrow(beyond)
+beyond_max <- if (n_beyond > 0) max(beyond$largest_days) else NA
+beyond_donors <- unique(beyond$donor_no)
+cor_within <- cor.test(donation_link$largest_days[donation_link$within_round],
+                       donation_link$share_per_sample[donation_link$within_round],
+                       method = "spearman", exact = FALSE)
+rho_days <- sprintf("%.2f", days_cor$estimate)
+share_beyond <- if (n_beyond > 0) sprintf("%.1f", median(beyond$share_per_sample)) else NA
+share_within <- sprintf("%.1f", median(donation_link$share_per_sample[donation_link$within_round]))
 ```
 
 **Summary of the sequenced donation and engraftment**
 
-Of the `r n_rec13` recipients, `r n_all` received all doses from the sequenced donation, `r n_some` some of the doses and `r n_none` none. Engraftment was not higher in the recipients who received only the sequenced donation: the median share of donor strains detected per sample was `r med_all`% with all doses, `r med_some`% with some and `r med_none`% with none (p = `r fmt_p(p_all_degree)` for all doses against the others). Within the `r n_within` donors that had recipients in both groups, the recipients with all doses from the sequenced donation had the higher median in `r n_within_higher`. A difference between the sequenced donation and the donation received therefore does not explain the low engraftment seen in some recipients, but the groups are small and unevenly distributed over the donors, and the analysis cannot show whether donations from the same donor differ in their strains. The time from donation to the first FMT was `r storage_min` to `r storage_max` days (median `r storage_med`), since the donations were prepared in advance. A longer time tended to go with `r storage_dir` engraftment (rho `r rho_storage`, p = `r p_storage`), but this is not a clear association with `r n_rec13` recipients. For `r n_assumed` recipients, some tap numbers were not registered and were assumed, so the groups may change when the donor linking file is completed.
+Of the `r n_rec13` recipients, `r n_all` received all doses from the sequenced donation, `r n_some` some of the doses and `r n_none` none. `r if (n_beyond == 0) paste0("The donations received were all within ", round_days, " days of the sequenced donation, so they belong to the same donation round.") else paste0(n_rec13 - n_beyond, " of the ", n_rec13, " recipients received donations within ", round_days, " days of the sequenced donation (the same donation round), and ", n_beyond, if (n_beyond == 1) " recipient (donor " else " recipients (donor ", str_flatten_comma(beyond_donors, last = " and "), ") received a donation up to ", beyond_max, " days from it, and had a median of ", share_beyond, "% of the donor strains detected per sample, compared with ", share_within, "% in the others.")` `r if (p_all_degree < 0.05) "Engraftment differed between the recipients who received only the sequenced donation and the others" else "Engraftment was not clearly different in the recipients who received only the sequenced donation"`: the median share of donor strains detected per sample was `r med_all`% with all doses, `r med_some`% with some and `r med_none`% with none (p = `r fmt_p(p_all_degree)` for all doses against the others). Within the `r n_within` donors that had recipients in both groups, the recipients with all doses from the sequenced donation had the higher median in `r n_within_higher`. The difference in days between the donation received and the sequenced donation was `r if (days_cor$p.value < 0.05) "associated" else "not clearly associated"` with the share of donor strains detected (rho `r rho_days`, p = `r fmt_p(days_cor$p.value)`; `r round(cor_within$estimate, 2)` when only the recipients within `r round_days` days are included, p = `r fmt_p(cor_within$p.value)`). `r if (p_all_degree >= 0.05 && days_cor$p.value >= 0.05) "A difference between the sequenced donation and the donation received therefore does not explain the low engraftment seen in some recipients" else "A difference between the sequenced donation and the donation received may therefore contribute to the differences in engraftment"`, but the groups are small and unevenly distributed over the donors, and the analysis cannot show whether donations from the same donor differ in their strains. For `r n_assumed` recipients, some tap numbers were not registered and were assumed, so the groups may change when the donor linking file is completed.
+
+# Sub-conclusion
+
+```{r}
+#| label: subconclusion-numbers-05
+
+p_val <- \(x) as.numeric(sub("<", "", x))
+sig_dist <- p_val(visit_models$p[4]) < 0.05
+sig_sgb <- p_val(visit_models$p[2]) < 0.05
+sig_ab <- p_val(ab2$p_deg) < 0.05
+```
+
+The analyses are based on `r nrow(recipient_outcomes)` FMT recipients with a baseline sample and at least one follow-up sample, both in the strain data and in the diversity data, and on `r n_distinct(recipient_transfer$Donor)` donors. The analyses are exploratory, the p-values are not corrected for multiple testing, and with so few recipients and donors only strong associations could be detected. The main findings were:
+
+- **Timing and persistence.** Donor strains were detected at the first sample after FMT in all `r nrow(with_candidates)` recipients with candidates, and at visit 1 in `r round(share_by_visit$pct[1])`% of the recipients with a sample at that visit. Detection was often intermittent: of `r nrow(multi)` candidate strains with at least two samples from the first detection onwards, `r sum(multi$share == 1)` were detected at all of them.
+- **Amount.** On average `r round(min(recipient_transfer$share_per_sample))` to `r round(max(recipient_transfer$share_per_sample))`% of the donor's strains were detected per follow-up sample, so only a small part of the donor's strains was found in the recipients. `r tn$n_transferred` of `r tn$n_pairs` recipient-strain pairs (`r sprintf("%.1f", 100 * tn$n_transferred / tn$n_pairs)`%) were transferred, and the rate depends on how the reference genomes were built.
+- **Composition of the microbiota.** `r if (sig_dist) paste0("Samples where candidate strains were detected were closer to the donor than samples without (difference ", visit_models[[2]][4], ", p = ", visit_models$p[4], "), which is expected, since donor strains bring donor species. ") else paste0("The dissimilarity to the donor did not differ clearly between samples with and without candidate strains (difference ", visit_models[[2]][4], ", p = ", visit_models$p[4], "). ")``r if (sig_sgb) paste0("The number of SGBs was higher in samples with candidate strains (difference ", visit_models[[2]][2], ", p = ", visit_models$p[2], "), which can partly follow from the species brought by the donor strains and from the sequencing depth.") else paste0("The number of SGBs did not differ clearly (difference ", visit_models[[2]][2], ", p = ", visit_models$p[2], ").")`
+- **Which strains are transferred.** `r phy("Bacillota", "pct")`% of the Bacillota strains, `r phy("Bacteroidota", "pct")`% of the Bacteroidota strains and `r phy("Actinomycetota", "pct")`% of the Actinomycetota strains were transferred. The numbers of transferred strains are small.
+- **Loss of the recipients' own strains.** The recipients retained a median of `r round(median(recipient_loss$pct_retained))`% of their baseline strains, and this was `r if (loss_related) "related" else "not clearly related"` to the number of donor-derived strains.
+- **Characteristics of the recipients and the donors.** `r n_det_sig` of the six characteristics from the strain and diversity analyses had p < 0.05. The clinical characteristics at baseline had Spearman correlations between `r rho_min` and `r rho_max` with the degree of engraftment (lowest p = `r rho_p_min`), and the lowest p-value among the donor characteristics was `r p_d_min` (`r n_donors` donors).
+- **Antibiotics.** `r if (sig_ab) paste0("Antibiotics (", ab_text, ") between V1 and V2 went with a loss of engraftment: ") else paste0("Antibiotics (", ab_text, ") between V1 and V2 were not clearly related to engraftment: ")``r ab2$eng_yes` of `r ab2$n_yes` recipients with antibiotics had donor strains at V2, compared with `r ab2$eng_no` of `r ab2$n_no` without (p = `r ab2$p_deg`). Antibiotics may reflect the illness of the patient, so this does not show that antibiotics cause the loss.
+- **Liver function, immune markers and clinical outcomes.** `r n_sig` of `r n_tests` correlations between engraftment and the change in the markers had p < 0.05 (about `r expected` expected by chance). Among the `r n_eng` recipients with engraftment, `r e_died$eng` died and `r e_deco$eng` had decompensation, compared with `r e_died$not` and `r e_deco$not` among the `r n_not` without, which is too few for conclusions.
+- **The sequenced donation.** `r n_rec13 - n_beyond` of the `r n_rec13` recipients received donations within `r round_days` days of the sequenced donation, and the difference in days was `r if (days_cor$p.value < 0.05) "associated" else "not clearly associated"` with engraftment (p = `r fmt_p(days_cor$p.value)`).
+
+`r if (sig_ab) "Taken together, antibiotics early after FMT were associated with loss of engraftment, which is consistent with antibiotics disturbing the establishment of donor strains, but may also reflect the illness of the patients. " else ""``r if (sig_dist) "The recipients' composition was closer to the donor in the samples where donor strains were detected. " else ""``r if (n_det_sig == 0 && p_val(rho_p_min) >= 0.05) "None of the other characteristics examined clearly explained the differences in engraftment between the recipients. " else ""`The results are descriptive and need confirmation in larger groups.
 
 # Limitations
 
@@ -2517,7 +2584,7 @@ Of the `r n_rec13` recipients, `r n_all` received all doses from the sequenced d
 - Engraftment is averaged over the follow-up or measured at the visits, and the visits are incomplete, so recipients with more samples have more opportunities to detect strains.
 - Antibiotics and alcohol after FMT, events and the changes in liver function and immune markers may reflect the illness of the patient and not the effect of engraftment, so the associations do not show causation.
 - Antibiotic courses were coded by hand from free text, and rifaximin and quinolones were sometimes registered under other drugs.
-- For some recipients, tap numbers of the donations were not registered and were assumed, so the comparison of the received and the sequenced donation is uncertain.
+- For some recipients, tap numbers of the donations were not registered and were assumed, so the comparison of the received and the sequenced donation is uncertain. `r if (n_beyond > 0) paste0("For ", n_beyond, if (n_beyond == 1) " recipient" else " recipients", " the donation received was more than ", round_days, " days from the sequenced donation, so the donor sample may not represent what ", if (n_beyond == 1) "this recipient" else "these recipients", " received.")`
 
 # Session information
 ```{r}
