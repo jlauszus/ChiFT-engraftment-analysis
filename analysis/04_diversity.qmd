@@ -27,6 +27,13 @@ Before the diversity analyses, the MetaPhlAn data are described: which samples a
 colnames(tax_table(metaphlan))[colnames(tax_table(metaphlan)) == "Speies"] <- "Species"
 
 all_samples <- parse_sample_name(sample_names(metaphlan))
+
+# The positive controls (mock community) are not part of the analyses and are removed first
+is_control <- all_samples$sample_group == "Positive control"
+metaphlan <- prune_samples(sample_names(metaphlan)[!is_control], metaphlan)
+metaphlan <- prune_taxa(taxa_sums(metaphlan) > 0, metaphlan)
+all_samples <- all_samples[!is_control, ]
+
 n_saliva <- sum(all_samples$material == "saliva")
 
 tibble(
@@ -58,7 +65,7 @@ all_samples |>
 ```
 *Table notes*
 
-The taxa are SGBs and, in addition, a small number of archaeal and eukaryotic taxa. The abundances are relative abundances in percent of the profile. Positive controls are a mock community. The taxonomy has seven ranks, from kingdom to species. Several SGBs can share the same species name. The file contains `r nsamples(metaphlan)` samples and `r ntaxa(metaphlan)` taxa. `r n_saliva` of the samples are saliva samples (with "spyt" in the sample name) and are not used in the analyses below, so all analyses are based on faecal samples.
+The taxa are SGBs and, in addition, a small number of archaeal and eukaryotic taxa. The abundances are relative abundances in percent of the profile. The taxonomy has seven ranks, from kingdom to species. Several SGBs can share the same species name. The file contains `r nsamples(metaphlan)` samples and `r ntaxa(metaphlan)` taxa. `r n_saliva` of the samples are saliva samples (with "spyt" in the sample name) and are not used in the analyses below, so all analyses are based on faecal samples.
 
 ## Faecal samples and comparison with InStrain
 ```{r}
@@ -74,19 +81,6 @@ instrain_samples <- read_tsv(
   distinct()
 sample_table_instrain <- make_sample_table(instrain_samples$sample, patient_info)
 
-# Faecal samples from patients and donors are used in the diversity analyses
-keep_ids <- sample_table_metaphlan |>
-  filter(sample_group %in% c("Patient", "Donor")) |>
-  pull(sample_id)
-metaphlan_faeces <- prune_samples(keep_ids, metaphlan)
-metaphlan_faeces <- prune_taxa(taxa_sums(metaphlan_faeces) > 0, metaphlan_faeces)
-
-stopifnot(
-  "Species rank must be named correctly" = "Species" %in% rank_names(metaphlan),
-  "All pruned samples must be patient or donor faecal samples" =
-    setequal(sample_names(metaphlan_faeces), keep_ids)
-)
-
 # Samples found in only one of the two datasets
 only_in_metaphlan <- sample_table_metaphlan |>
   filter(sample_group %in% c("Patient", "Donor")) |>
@@ -97,7 +91,19 @@ only_in_instrain <- sample_table_instrain |>
   anti_join(sample_table_metaphlan, by = c("sample_key", "material")) |>
   pull(sample_key)
 
-n_positive_controls <- sum(sample_table_metaphlan$sample_group == "Positive control")
+# Faecal samples from patients and donors that are in both datasets are used in the diversity analyses,
+# so that the diversity analyses and the strain analyses are based on the same samples
+keep_ids <- sample_table_metaphlan |>
+  filter(sample_group %in% c("Patient", "Donor"), !sample_key %in% only_in_metaphlan) |>
+  pull(sample_id)
+metaphlan_faeces <- prune_samples(keep_ids, metaphlan)
+metaphlan_faeces <- prune_taxa(taxa_sums(metaphlan_faeces) > 0, metaphlan_faeces)
+
+stopifnot(
+  "Species rank must be named correctly" = "Species" %in% rank_names(metaphlan),
+  "All pruned samples must be patient or donor faecal samples" =
+    setequal(sample_names(metaphlan_faeces), keep_ids)
+)
 
 compare_sample_sets(sample_table_instrain, sample_table_metaphlan, "InStrain", "MetaPhlAn") |>
   knitr::kable(caption = "Faecal patient and donor samples in the InStrain and MetaPhlAn datasets")
@@ -116,7 +122,7 @@ tibble(
 
 Samples are matched on patient and visit (or donor), not on the file name.
 
-`r length(metaphlan_faeces@sam_data$meta_sample_id)` faecal samples from patients and donors were used. The `r n_positive_controls` faecal positive controls (a mock community) are not part of the diversity analyses. `r length(only_in_instrain)` samples were found only in the InStrain data, and `r length(only_in_metaphlan)` only in the MetaPhlAn data (`r paste(only_in_metaphlan, collapse = ", ")`).
+`r length(metaphlan_faeces@sam_data$meta_sample_id)` faecal samples from patients and donors were used, namely the samples that are in both datasets, so that the diversity analyses and the strain analyses are based on the same samples. `r length(only_in_instrain)` samples were found only in the InStrain data, and `r length(only_in_metaphlan)` only in the MetaPhlAn data (`r paste(only_in_metaphlan, collapse = ", ")`). The samples found only in the MetaPhlAn data are not used.
 
 ## Bacteria, archaea and eukaryotes
 ```{r}
@@ -245,7 +251,7 @@ sample_info |>
   filter(sample_group == "Patient") |>
   count(Arm = arm, visit) |>
   pivot_wider(names_from = visit, values_from = n, values_fill = 0) |>
-  knitr::kable(caption = "Faecal samples per treatment arm and visit in the MetaPhlAn data")
+  knitr::kable(caption = "Faecal samples per treatment arm and visit in the diversity analyses")
 
 visit_cols <- c("b", paste0("v", 1:5))
 
@@ -261,7 +267,7 @@ patient_overview <- patient_info |>
   select(Patient, Arm, any_of(visit_cols)) |>
   arrange(Arm, as.numeric(str_extract(Patient, "\\d+$")))
 
-knitr::kable(patient_overview, caption = "Faecal samples per patient and visit (x = sample in the MetaPhlAn data)")
+knitr::kable(patient_overview, caption = "Faecal samples per patient and visit (x = sample used in the diversity analyses)")
 
 n_missing_baseline <- sum(patient_overview$b == "")
 
@@ -333,7 +339,7 @@ The figure shows the baseline samples of the patients (`r sgb_n[["FMT"]]` FMT an
 
 **Summary of the data overview**
 
-The MetaPhlAn data contained `r overview_numbers$n_faecal` faecal samples from patients (`r overview_numbers$n_patient_samples`) and donors (`r overview_numbers$n_donor_samples`), and these were used in the diversity analyses. `r if (length(only_in_instrain) == 0) "All samples in the InStrain data were also in the MetaPhlAn data, so the two datasets can be combined." else paste(length(only_in_instrain), "samples in the InStrain data were not found in the MetaPhlAn data.")` The profiles consisted mainly of bacteria; eukaryotes were removed and the profiles were scaled to sum 1 before the diversity analyses. `r overview_numbers$n_flagged` samples had a small share of bacteria and archaea and are used in a sensitivity analysis. The number of samples decreases from baseline to the last visit, and `r n_missing_baseline` patients have no baseline sample.
+The diversity analyses used `r overview_numbers$n_faecal` faecal samples from patients (`r overview_numbers$n_patient_samples`) and donors (`r overview_numbers$n_donor_samples`), namely the samples that are in both the MetaPhlAn and the InStrain data (`r length(only_in_metaphlan)` MetaPhlAn samples without an InStrain sample were not used). `r if (length(only_in_instrain) == 0) "All samples in the InStrain data were also in the MetaPhlAn data, so the two datasets can be combined." else paste(length(only_in_instrain), "samples in the InStrain data were not found in the MetaPhlAn data.")` The profiles consisted mainly of bacteria; eukaryotes were removed and the profiles were scaled to sum 1 before the diversity analyses. `r overview_numbers$n_flagged` samples had a small share of bacteria and archaea and are used in a sensitivity analysis. The number of samples decreases from baseline to the last visit, and `r n_missing_baseline` patients have no baseline sample.
 
 # Alpha diversity
 Alpha diversity describes the diversity within each sample. Two measures are used: richness, the number of SGBs detected in the sample, and the Shannon index, which also takes the evenness of the abundances into account (natural logarithm; a higher value means a more diverse sample). Both are calculated for bacteria and archaea on the scaled profiles. The results in this section are descriptive, and the statistical tests are given in the sections on tests of composition and on the comparison of FMT and placebo.
@@ -479,11 +485,6 @@ alpha_change |>
 
 ```{r}
 #| label: alpha-change-table
-# Samples at follow-up visits
-alpha_change |>
-  count(Arm = arm, Visit = visit) |>
-  pivot_wider(names_from = Visit, values_from = n, values_fill = 0) |>
-  knitr::kable(caption = "Samples with a baseline sample, by treatment arm and visit")
 
 # Change in alpha-diversity by numbers
 change_txt <- \(x, d) sprintf(
@@ -550,7 +551,7 @@ ggplot() +
     data = filter(pcoa_df, sample_group == "Patient"),
     aes(PC1, PC2, colour = arm, shape = arm), size = 2
   ) +
-  facet_wrap(~visit, labeller = as_labeller(c(b = "Baseline", v1 = "v1", v2 = "v2", v3 = "v3", v4 = "v4", v5 = "v5"))) +
+  facet_wrap(~ visit, labeller = as_labeller(c(b = "Baseline", v1 = "v1", v2 = "v2", v3 = "v3", v4 = "v4", v5 = "v5"))) +
   scale_colour_manual(values = arm_colours[c("FMT", "Placebo")], name = NULL) +
   scale_shape_manual(values = arm_shapes[c("FMT", "Placebo")], name = NULL) +
   labs(
@@ -558,6 +559,7 @@ ggplot() +
     y = paste0("PC2 (", pcoa_var[2], "%)")
   ) +
   theme_chift()
+
 ```
 *Figure notes*
 
@@ -609,10 +611,8 @@ donor_ids <- donor_samples$donor_sample
 donor_mat <- bc_mat[donor_ids, donor_ids]
 donor_between <- median(donor_mat[upper.tri(donor_mat)])
 
-dist_txt <- \(x) sprintf(
-  "%.2f (%.2f-%.2f)", median(x),
-  quantile(x, 0.25, names = FALSE), quantile(x, 0.75, names = FALSE)
-)
+dist_txt <- \(x) sprintf("%.2f (%.2f-%.2f)", median(x),
+                         quantile(x, 0.25, names = FALSE), quantile(x, 0.75, names = FALSE))
 
 bind_rows(
   donor_distance |> group_by(Measure = "Distance to own donor", Arm = arm, Visit = visit),
@@ -671,7 +671,7 @@ beta <- list(
 
 **Summary of beta diversity**
 
-At baseline, the FMT recipients were very different from their donors (median Bray-Curtis dissimilarity `r two(beta$base_donor)`), much more than the donors were from each other (`r two(donor_between)`). After FMT the dissimilarity to the donor decreased (median `r two_range(beta$followup_donor)` at visits 1 to 5), and the median was above the level between donors at `r sum(beta$followup_donor > donor_between)` of the five visits. The spread was wide: some recipients were close to their donor, and others remained dissimilar. The FMT recipients changed more from their own baseline sample than the placebo patients (median dissimilarity `r two_range(beta$fmt_baseline)` compared with `r two_range(beta$placebo_baseline)`), but the placebo patients also changed over time. The difference in change from baseline between the groups is tested in the section on the comparison of FMT and placebo. The number of samples decreases at the later visits, and no statistical tests have been performed here, so the results are descriptive.
+At baseline, the FMT recipients were very different from their donors (median Bray-Curtis dissimilarity `r two(beta$base_donor)`), much more than the donors were from each other (`r two(donor_between)`). After FMT the dissimilarity to the donor decreased (median `r two_range(beta$followup_donor)` at visits 1 to 5), and the median was above the level between donors `r if (all(beta$followup_donor > donor_between)) "at all five visits" else paste0("at ", sum(beta$followup_donor > donor_between), " of the five visits")`. The spread was wide: some recipients were close to their donor, and others remained dissimilar. The FMT recipients changed more from their own baseline sample than the placebo patients (median dissimilarity `r two_range(beta$fmt_baseline)` compared with `r two_range(beta$placebo_baseline)`), but the placebo patients also changed over time. The difference in change from baseline between the groups is tested in the section on the comparison of FMT and placebo. The number of samples decreases at the later visits, and no statistical tests have been performed here, so the results are descriptive.
 
 ## Tests of composition
 ```{r}
@@ -719,8 +719,7 @@ permanova_time <- map(c("FMT", "Placebo"), \(a) {
   meta <- alpha_div |> filter(sample_group == "Patient", arm == a)
   d <- as.dist(bc_mat[meta$sample_id, meta$sample_id])
   fit <- vegan::adonis2(
-    d ~ visit,
-    data = meta,
+    d ~ visit, data = meta,
     permutations = permute::how(nperm = n_perm, blocks = factor(meta$subject))
   )
   tibble(
@@ -779,18 +778,12 @@ mm_dist <- baseline_distance |>
   )
 
 # Written out one by one, because emmeans needs the model call to be explicit
-fit_shannon <- lme(shannon ~ baseline_shannon + arm * visit,
-  random = ~ 1 | subject,
-  data = mm_data, na.action = na.exclude
-)
-fit_richness <- lme(richness ~ baseline_richness + arm * visit,
-  random = ~ 1 | subject,
-  data = mm_data, na.action = na.exclude
-)
-fit_distance <- lme(distance ~ arm * visit,
-  random = ~ 1 | subject,
-  data = mm_dist, na.action = na.exclude
-)
+fit_shannon <- lme(shannon ~ baseline_shannon + arm * visit, random = ~ 1 | subject,
+                   data = mm_data, na.action = na.exclude)
+fit_richness <- lme(richness ~ baseline_richness + arm * visit, random = ~ 1 | subject,
+                    data = mm_data, na.action = na.exclude)
+fit_distance <- lme(distance ~ arm * visit, random = ~ 1 | subject,
+                    data = mm_dist, na.action = na.exclude)
 
 fmt_p <- \(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
 fmt_est <- \(est, lo, hi, d) {
@@ -800,24 +793,28 @@ fmt_est <- \(est, lo, hi, d) {
 
 # Overall difference between the arms, averaged over visits, and the test of arm x visit
 mm_overall <- \(fit, outcome, d) {
-  res <- summary(pairs(emmeans::emmeans(fit, ~arm), reverse = TRUE), infer = TRUE)
+  res <- summary(pairs(emmeans::emmeans(fit, ~ arm), reverse = TRUE), infer = TRUE)
+  p_int <- anova(fit, type = "marginal")["arm:visit", "p-value"]
   tibble(
     Outcome = outcome,
     `FMT minus placebo (95% CI)` = fmt_est(res$estimate, res$lower.CL, res$upper.CL, d),
     p = fmt_p(res$p.value),
-    `p (arm x visit)` = fmt_p(anova(fit, type = "marginal")["arm:visit", "p-value"])
+    `p (arm x visit)` = fmt_p(p_int),
+    # numeric values, used in the text (the first four columns are shown in the table)
+    est = res$estimate, p_num = res$p.value, p_int_num = p_int
   )
 }
 
 # Difference between the arms at each visit
 mm_visit <- \(fit, outcome, d) {
   res <- summary(pairs(emmeans::emmeans(fit, ~ arm | visit), reverse = TRUE, adjust = "none"),
-    infer = TRUE
-  )
+                 infer = TRUE)
   tibble(
     Outcome = outcome, Visit = as.character(res$visit),
     `FMT minus placebo (95% CI)` = fmt_est(res$estimate, res$lower.CL, res$upper.CL, d),
-    p = fmt_p(res$p.value)
+    p = fmt_p(res$p.value),
+    # numeric values, used in the text (the first four columns are shown in the table)
+    est = res$estimate, p_num = res$p.value, d = d
   )
 }
 
@@ -827,18 +824,42 @@ mm_overall_table <- bind_rows(
   mm_overall(fit_distance, "Bray-Curtis dissimilarity to baseline", 2)
 )
 
-knitr::kable(mm_overall_table, caption = "Difference between FMT and placebo, averaged over visits 1 to 5")
+mm_overall_table |>
+  select(1:4) |>
+  knitr::kable(caption = "Difference between FMT and placebo, averaged over visits 1 to 5")
 
-bind_rows(
+mm_visit_table <- bind_rows(
   mm_visit(fit_shannon, "Shannon index", 2),
   mm_visit(fit_richness, "Number of SGBs", 0),
   mm_visit(fit_distance, "Bray-Curtis dissimilarity to baseline", 2)
-) |>
+)
+
+mm_visit_table |>
+  select(1:4) |>
   knitr::kable(caption = "Difference between FMT and placebo at each visit")
 
-mm_n <- mm_data |>
-  group_by(arm) |>
-  summarise(patients = n_distinct(subject), samples = n())
+# Description of the single visits for the summary: direction, and visits with p < 0.05 (not adjusted)
+visit_sentence <- \(outcome, label) {
+  x <- filter(mm_visit_table, Outcome == outcome)
+  sig <- filter(x, p_num < 0.05)
+  direction <- case_when(
+    all(x$est > 0) ~ "higher in the FMT group at all visits",
+    all(x$est < 0) ~ "lower in the FMT group at all visits",
+    TRUE ~ "higher in the FMT group at some visits and lower at others"
+  )
+  if (nrow(sig) == 0) {
+    paste0("For ", label, ", the values were ", direction, ", and no single visit had p < 0.05.")
+  } else {
+    paste0(
+      "For ", label, ", the values were ", direction, ", and the difference was nominally significant at ",
+      str_flatten_comma(sig$Visit, last = " and "), " (",
+      str_flatten_comma(sprintf("%.*f", sig$d, sig$est), last = " and "), "; p = ",
+      str_flatten_comma(fmt_p(sig$p_num), last = " and "), ")."
+    )
+  }
+}
+
+mm_n <- mm_data |> group_by(arm) |> summarise(patients = n_distinct(subject), samples = n())
 ```
 *Table notes*
 
@@ -892,8 +913,7 @@ imap(models, \(fit, name) check_resid(fit, name)) |> list_rbind()
 # Counts often have a variance that grows with the level, which a log
 # transformation fixes. Fit the model on the log scale and compare.
 fit_richness_log <- lme(
-  log(richness) ~ log(baseline_richness) + arm * visit,
-  random = ~ 1 | subject,
+  log(richness) ~ log(baseline_richness) + arm * visit, random = ~ 1 | subject,
   data = mm_data, na.action = na.exclude
 )
 print(plot(fit_richness_log, main = "Richness, log scale"))
@@ -909,13 +929,12 @@ bind_rows(
 # The spread of the residuals falls towards a dissimilarity of 1 (ceiling).
 # Allow the variance to depend on the fitted values and compare.
 fit_distance_var <- lme(
-  distance ~ arm * visit,
-  random = ~ 1 | subject,
+  distance ~ arm * visit, random = ~ 1 | subject,
   weights = varExp(form = ~ fitted(.)),
   data = mm_dist, na.action = na.exclude
 )
 print(plot(fit_distance_var, main = "Distance, variance model"))
-anova(fit_distance, fit_distance_var) # lower AIC = better fit
+anova(fit_distance, fit_distance_var)   # lower AIC = better fit
 
 bind_rows(
   mm_overall(fit_distance, "Dissimilarity to baseline", 2),
@@ -933,7 +952,7 @@ bind_rows(
 
 **Summary of the comparison of FMT and placebo**
 
-After adjustment for the baseline value, the difference between FMT and placebo (FMT minus placebo, with 95% confidence interval) was `r mm_overall_table[[2]][1]` for the Shannon index and `r mm_overall_table[[2]][2]` for the number of SGBs (p = `r mm_overall_table[[3]][1]` and `r mm_overall_table[[3]][2]`). The p-values for the interaction between arm and visit were `r mm_overall_table[[4]][1]` and `r mm_overall_table[[4]][2]`, so the difference did not vary clearly between visits. The Bray-Curtis dissimilarity to the patient's own baseline sample was `r mm_overall_table[[2]][3]` higher in the FMT group than in the placebo group (p = `r mm_overall_table[[3]][3]`; arm x visit p = `r mm_overall_table[[4]][3]`). This was one of three outcomes and was not adjusted for multiple testing, so the p-value is nominal, and the confidence interval is wide. The number of patients is small, so a lack of a difference in alpha diversity does not show that there is none. The results should be interpreted as descriptive of the direction and size of the differences.
+After adjustment for the baseline value, the difference between FMT and placebo (FMT minus placebo, with 95% confidence interval) was `r mm_overall_table[[2]][1]` for the Shannon index and `r mm_overall_table[[2]][2]` for the number of SGBs (p = `r mm_overall_table[[3]][1]` and `r mm_overall_table[[3]][2]`). The p-values for the interaction between arm and visit were `r mm_overall_table[[4]][1]` and `r mm_overall_table[[4]][2]`, so the difference `r if (all(mm_overall_table$p_int_num[1:2] >= 0.05)) "did not vary clearly between visits" else "varied between visits"`. The Bray-Curtis dissimilarity to the patient's own baseline sample was `r mm_overall_table[[2]][3]` `r if (mm_overall_table$est[3] > 0) "higher" else "lower"` in the FMT group than in the placebo group (p = `r mm_overall_table[[3]][3]`; arm x visit p = `r mm_overall_table[[4]][3]`). `r if (mm_overall_table$p_num[3] < 0.05) "This was one of three outcomes and was not adjusted for multiple testing, so the p-value is nominal, and the confidence interval is wide. " else ""`At the single visits (p-values not adjusted for multiple testing), `r visit_sentence("Bray-Curtis dissimilarity to baseline", "the dissimilarity to baseline")` `r visit_sentence("Shannon index", "the Shannon index")` `r visit_sentence("Number of SGBs", "the number of SGBs")` The number of patients is small, so a lack of a difference in alpha diversity does not show that there is none. The results should be interpreted as descriptive of the direction and size of the differences.
 
 ## Similarity to the donor
 The FMT recipients are compared with their own donor in two ways. First, is a recipient's sample more similar to the recipient's own donor than to the other donors? Second, is a sample more similar to the donor than to the same patient's baseline sample? Both are based on the Bray-Curtis dissimilarity, and differences are analysed with linear mixed models with a random intercept for each patient.
@@ -993,9 +1012,7 @@ mean_diff <- \(fit, label = NULL, d = 2) {
 }
 
 mm_donor_table <- \(data) {
-  follow_up <- data |>
-    filter(visit != "b") |>
-    mutate(visit = droplevels(visit))
+  follow_up <- data |> filter(visit != "b") |> mutate(visit = droplevels(visit))
   fit_visit <- lme(diff ~ 0 + visit, random = ~ 1 | subject, data = data, na.action = na.exclude)
   fit_all <- lme(diff ~ 1, random = ~ 1 | subject, data = follow_up, na.action = na.exclude)
   bind_rows(mean_diff(fit_visit), mean_diff(fit_all, "Visits 1 to 5"))
@@ -1079,11 +1096,11 @@ stopifnot("Every FMT sample must have a donor value" = !anyNA(fmt_change$donor_s
 
 fit_donor_shannon <- lme(
   shannon ~ baseline_shannon + donor_shannon_01 + visit,
-  random = ~ 1 | donor / subject, data = fmt_change, na.action = na.exclude
+  random = ~ 1 | donor/subject, data = fmt_change, na.action = na.exclude
 )
 fit_donor_richness <- lme(
   richness ~ baseline_richness + donor_richness_50 + visit,
-  random = ~ 1 | donor / subject, data = fmt_change, na.action = na.exclude
+  random = ~ 1 | donor/subject, data = fmt_change, na.action = na.exclude
 )
 
 donor_coef <- \(fit, term, outcome, unit, d) {
@@ -1099,14 +1116,10 @@ donor_coef <- \(fit, term, outcome, unit, d) {
 }
 
 donor_effect_table <- bind_rows(
-  donor_coef(
-    fit_donor_shannon, "donor_shannon_01", "Shannon index of the recipient",
-    "0.1 higher Shannon index in the donor", 2
-  ),
-  donor_coef(
-    fit_donor_richness, "donor_richness_50", "Number of SGBs of the recipient",
-    "50 more SGBs in the donor", 0
-  )
+  donor_coef(fit_donor_shannon, "donor_shannon_01", "Shannon index of the recipient",
+             "0.1 higher Shannon index in the donor", 2),
+  donor_coef(fit_donor_richness, "donor_richness_50", "Number of SGBs of the recipient",
+             "50 more SGBs in the donor", 0)
 )
 
 knitr::kable(donor_effect_table, caption = "Association between the diversity of the donor and the diversity of the recipient after FMT")
@@ -1179,18 +1192,12 @@ analyse_set <- \(data) {
       distance = bc_mat[cbind(sample_id, baseline_id)]
     )
 
-  fit_s <- lme(shannon ~ baseline_shannon + arm * visit,
-    random = ~ 1 | subject,
-    data = follow, na.action = na.exclude
-  )
-  fit_r <- lme(richness ~ baseline_richness + arm * visit,
-    random = ~ 1 | subject,
-    data = follow, na.action = na.exclude
-  )
-  fit_d <- lme(distance ~ arm * visit,
-    random = ~ 1 | subject,
-    data = follow, na.action = na.exclude
-  )
+  fit_s <- lme(shannon ~ baseline_shannon + arm * visit, random = ~ 1 | subject,
+               data = follow, na.action = na.exclude)
+  fit_r <- lme(richness ~ baseline_richness + arm * visit, random = ~ 1 | subject,
+               data = follow, na.action = na.exclude)
+  fit_d <- lme(distance ~ arm * visit, random = ~ 1 | subject,
+               data = follow, na.action = na.exclude)
 
   pick <- \(x) select(x, Outcome, Estimate = `FMT minus placebo (95% CI)`, p)
 
@@ -1254,7 +1261,38 @@ sens_excluded_patients <- setdiff(
 
 **Summary of the sensitivity analysis**
 
-The results were repeated without the `r nrow(flagged_samples)` samples with a small share of bacteria and archaea (table above). The estimates can be compared with the main analysis row by row. `r length(sens_excluded_patients)` patients were excluded from the sensitivity analysis because their baseline sample was flagged. The threshold was chosen after inspecting the data, so the analysis shows how much the results depend on a few samples with unusual profiles and not that the samples are of poor quality.
+The results were repeated without the `r nrow(flagged_samples)` samples with a small share of bacteria and archaea (table above). The estimates can be compared with the main analysis row by row. `r length(sens_excluded_patients)` `r if (length(sens_excluded_patients) == 1) "patient was" else "patients were"` excluded from the sensitivity analysis because their baseline sample was flagged. The threshold was chosen after inspecting the data, so the analysis shows how much the results depend on a few samples with unusual profiles and not that the samples are of poor quality.
+
+# Sub-conclusion
+
+```{r}
+#| label: subconclusion-numbers
+
+p_val <- \(x) as.numeric(sub("<", "", x))
+
+dist_sig <- mm_overall_table$p_num[3] < 0.05
+alpha_sig <- any(mm_overall_table$p_num[1:2] < 0.05)
+own_row <- all_row(own_table)
+base_row <- all_row(baseline_table)
+own_est <- own_row[["Mean difference (95% CI)"]]
+base_est <- base_row[["Mean difference (95% CI)"]]
+own_sig <- p_val(own_row$p) < 0.05
+base_sig <- p_val(base_row$p) < 0.05
+perm_time_sig <- all(c(pt("FMT")$p, pt("Placebo")$p) < 0.05)
+donor_sig <- any(p_val(donor_effect_table$p) < 0.05)
+sens_same <- all((p_val(res_main$table$p) < 0.05) == (p_val(res_sens$table$p) < 0.05))
+```
+
+The diversity analyses are based on `r overview_numbers$n_faecal` faecal samples (`r overview_numbers$n_patient_samples` from patients and `r overview_numbers$n_donor_samples` from donors) that are also in the strain data. The comparison of FMT and placebo includes `r mm_n$patients[mm_n$arm == "FMT"]` FMT recipients and `r mm_n$patients[mm_n$arm == "Placebo"]` placebo patients with a baseline sample and at least one follow-up sample. The p-values are not adjusted for multiple testing, so p-values below 0.05 are nominal. The main findings were:
+
+- **Change from baseline.** `r if (dist_sig) paste0("The Bray-Curtis dissimilarity to the patient's own baseline sample was ", mm_overall_table[[2]][3], " ", if (mm_overall_table$est[3] > 0) "higher" else "lower", " in the FMT group than in the placebo group (p = ", mm_overall_table[[3]][3], ", nominal), so the recipients' composition changed more from baseline than that of the placebo patients. ") else paste0("The Bray-Curtis dissimilarity to baseline did not differ clearly between the groups (", mm_overall_table[[2]][3], ", p = ", mm_overall_table[[3]][3], "). ")` `r visit_sentence("Bray-Curtis dissimilarity to baseline", "the dissimilarity to baseline")`
+- **Similarity to the donor.** `r if (own_sig) paste0("After FMT the recipients' samples were closer to their own donor than to the other donors (difference ", own_est, ", p = ", own_row$p, "), and the own donor was the most similar donor in ", round(100 * mean(nearest_followup$own_nearest)), "% of the follow-up samples, compared with about ", round(100 / n_donors), "% expected by chance. ") else paste0("The recipients' samples were not clearly closer to their own donor than to the other donors (difference ", own_est, ", p = ", own_row$p, "). ")` `r if (base_sig) "The samples were closer to the donor than to the patient's own baseline sample." else paste0("The dissimilarity to the donor was not clearly different from the dissimilarity to the patient's own baseline sample (", base_est, ", p = ", base_row$p, ").")`
+- **Alpha diversity.** Diversity increased over the visits in both arms. `r if (alpha_sig) "The difference between FMT and placebo was nominally significant for at least one of the two measures (see the table above)." else paste0("The difference between FMT and placebo was small compared with the uncertainty for both the Shannon index (", mm_overall_table[[2]][1], ", p = ", mm_overall_table[[3]][1], ") and the number of SGBs (", mm_overall_table[[2]][2], ", p = ", mm_overall_table[[3]][2], ").")`
+- **Composition between the groups and over time.** The overall composition `r if (perm$followup_differs) "differed between FMT and placebo at at least one visit" else "did not differ between FMT and placebo at any visit"`, and `r if (perm_time_sig) "it changed over the visits within both arms" else "it did not change clearly over the visits in both arms"` (FMT p = `r format_p(pt("FMT")$p)`, placebo p = `r format_p(pt("Placebo")$p)`).
+- **Donor diversity.** `r if (donor_sig) "The diversity of the donor was nominally associated with the diversity of the recipient (see the table above)." else "The diversity of the donor was not clearly associated with the diversity of the recipient, but only nine donors with similar diversity were compared."`
+- **Sensitivity.** `r if (sens_same) "The conclusions were the same when the samples with a small share of bacteria and archaea were left out." else "The conclusions changed for at least one outcome when the samples with a small share of bacteria and archaea were left out (see the table above)."`
+
+`r if (dist_sig && own_sig) "Taken together, the results are consistent with the FMT recipients' composition moving away from their own baseline and, to some extent, towards the composition of their donor, while alpha diversity increased in both arms and did not differ clearly between them. " else ""`The analyses describe the composition at SGB level and do not show whether donor strains were established in the recipients; this is addressed with strain-level data in the strain tracking report. The groups are small, the follow-up decreases over time, and the results are descriptive.
 
 # Limitations
 
